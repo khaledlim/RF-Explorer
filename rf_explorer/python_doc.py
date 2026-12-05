@@ -30,10 +30,12 @@ def show_python_doc(obj):
     # Header panel
     # ---------------------------------------------------------
     name = obj.__name__ if hasattr(obj, "__name__") else str(obj)
+    is_module = inspect.ismodule(obj)
+    title = "Module" if is_module else "Function"
     console.print(
         Panel(
             f"[bold blue]{name}[/bold blue]",
-            title="[bold magenta]Function[/bold magenta]",
+            title=f"[bold magenta]{title}[/bold magenta]",
             expand=False,
         )
     )
@@ -41,17 +43,25 @@ def show_python_doc(obj):
     # ---------------------------------------------------------
     # Signature
     # ---------------------------------------------------------
-    try:
-        sig = str(inspect.signature(obj))
-    except Exception:
-        sig = "()"
-
-    console.print(f"[bold magenta]Signature:[/bold magenta]\n{name}{sig}\n")
+    if is_module:
+        version = getattr(obj, "__version__", None)
+        source = getattr(obj, "__file__", None)
+        if version is not None:
+            console.print(f"[bold magenta]Version:[/bold magenta] {version}")
+        if source:
+            console.print(f"[bold magenta]Source:[/bold magenta] {source}")
+        console.print("")
+    else:
+        try:
+            sig = str(inspect.signature(obj))
+        except Exception:
+            sig = "()"
+        console.print(f"[bold magenta]Signature:[/bold magenta]\n{name}{sig}\n")
 
     # ---------------------------------------------------------
     # Docstring
     # ---------------------------------------------------------
-    doc = inspect.getdoc(obj) or ""
+    doc = (inspect.cleandoc(obj.__doc__ or "") if is_module else inspect.getdoc(obj)) or ""
     if not doc.strip():
         console.print("[grey58]No documentation available.[/grey58]")
         return

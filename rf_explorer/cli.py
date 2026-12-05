@@ -4,27 +4,16 @@ Command-line interface entry point for RF Explorer.
 Handles:
     - interactive mode
     - direct CLI mode (python/robot + regex)
-    - --scan mode
+    - --scan modeF
     - --list mode
     - custom help/version
 """
 import importlib, sys
 from rich.console import Console
 
-from rf_explorer.core import (
-    interactive,
-    list_python_functions,
-    list_robot_keywords,
-    select_and_show,
-)
-
-from rf_explorer.scanner import scan_modules, print_scan
-from rf_explorer.utils import list_installed_packages, is_robot_library
-from rf_explorer.core import search_robot_keywords
-
 console = Console()
 
-VERSION = "1.0.0"
+from rf_explorer import __version__ as VERSION
 
 
 ASCII_LOGO = r"""
@@ -49,19 +38,26 @@ def print_help():
         "  rf-explorer                       Run interactive explorer\n"
         "  rf-explorer --help                Show help message\n"
         "  rf-explorer --version             Show version\n"
+        "  rf-explorer start [--port 8765]   Start the web application (Ctrl+C to quit)\n"
+        "  rf-explorer start --host 0.0.0.0  Listen on the network (team server, no login)\n"
+        "  rf-explorer start --allowed-host NAME  Accept requests for this host name (repeatable)\n"
+        "  rf-explorer start --logs          Also show HTTP request logs (GET, POST, ...)\n"
+        "  rf-explorer stop                  Stop the web application\n"
+        "  rf-explorer status                Show whether the web application is running\n"
         "\n"
         "  rf-explorer --scan                Scan Python & Robot libraries\n"
         "  rf-explorer --scan robot          Scan only Robot Framework libs\n"
         "  rf-explorer --scan python         Scan only Python modules\n"
-        "  rf-explorer --scan --all          Full scan + unknown modules\n"
         "  rf-explorer --scan --all          Full scan + unknown modules\n"
         "\n"
         "  rf-explorer --list                Equivalent of 'pip list'\n"
         "  rf-explorer --list --filter       Equivalent of 'pip list' with filter\n"
         "  rf-explorer --search <[bold magenta]keyword[/bold magenta]>    Search robot keywords in libraries\n"
         "\n"
-        "  rf-explorer python <module> [regex |--all]\n"
+        "  rf-explorer python <[bold magenta]module[/bold magenta]> [regex |--all]\n"
         "  rf-explorer robot <[bold magenta]library[/bold magenta]> [regex | --all]\n"
+        "  rf-explorer audit [audit-options]\n"
+        "  rf-explorer sbom [--venv <path>] [--library <name>] [--audit] [--format html excel json]\n"
        
     )
 
@@ -69,8 +65,12 @@ def print_help():
 # MAIN
 # =============================================================================
 
-def cli():
+def _cli_impl():
     args = sys.argv[1:]
+
+    if args and args[0] in ("start", "stop", "status"):
+        from rf_explorer.web import service
+        raise SystemExit(getattr(service, args[0])(args[1:]))
 
     # ------------------------------------
     # HELP / VERSION
@@ -89,6 +89,7 @@ def cli():
     if len(args) == 0:
         console.print(ASCII_LOGO, style="magenta")
         try:
+            from rf_explorer.core import interactive
             interactive()
         except KeyboardInterrupt:
             console.print("\n[red]Interruption detected. Exiting...[/red]")
@@ -116,6 +117,7 @@ def cli():
             console.print(f"[red]ERROR: Unexpected argument:[/red] {arg}")
             return
 
+        from rf_explorer.utils import list_installed_packages
         list_installed_packages(filter_value)
         return
 
@@ -167,6 +169,7 @@ def cli():
         elif mode == "--all":
             show_all = True
 
+        from rf_explorer.scanner import scan_modules, print_scan
         result = scan_modules()
         print_scan(result, show_all=show_all, filter_type=filter_type)
         return
@@ -207,6 +210,7 @@ def cli():
             
             # Execute the search
             try:
+                from rf_explorer.core import search_robot_keywords
                 search_robot_keywords(pattern)
             except KeyboardInterrupt:
                 console.print("[yellow]Search cancelled by user.[/yellow]")
@@ -226,6 +230,24 @@ def cli():
         except Exception as e:
             console.print("[red]FATAL ERROR in --search[/red]")
             return
+
+    # =============================================================================
+    # AUDIT MODE
+    # =============================================================================
+    if args[0] == "audit":
+        from rf_explorer.audit.cli import run_cli
+        raise SystemExit(run_cli(args[1:], prog="rf-explorer audit"))
+
+    # =============================================================================
+    # SBOM MODE
+    # =============================================================================
+    if args[0] == "sbom":
+        try:
+            from rf_explorer.sbom.cli import main as sbom_main
+        except ImportError:
+            console.print('[red]SBOM dependencies are missing. Run: pip install "lib-explorer[sbom]"[/red]')
+            return
+        raise SystemExit(sbom_main(args[1:]))
         
     # =============================================================================
     # PYTHON MODE
@@ -247,6 +269,7 @@ def cli():
         if len(args) >= 3 and args[2] not in ("--all", "-all"):
             regex = args[2]
 
+        from rf_explorer.core import list_python_functions, select_and_show
         funcs = list_python_functions(module, regex)
 
         if regex and not funcs:
@@ -258,7 +281,7 @@ def cli():
             return
 
         try:
-            select_and_show(funcs, module, is_python=True)
+            select_and_show(funcs, module, is_python=True, show_library_menu=regex is None)
         except KeyboardInterrupt:
             console.print("[red]Interruption detected. Exiting...[/red]")
         return
@@ -275,29 +298,29 @@ def cli():
 
         library = args[1]
 
-        if not is_robot_library(library):
-            console.print(f"[red]{library} is not a Robot Framework library.[/red]")
-            return
-
         regex = None
         if len(args) >= 3 and args[2] not in ("--all", "-all"):
             regex = args[2]
 
-        kws = list_robot_keywords(library, regex)
+        from rf_explorer.core import list_robot_keywords, select_and_show
+        kws = list_robot_keywords(library, regex, quiet=True)
 
-        if regex and not kws:
+        if kws:
+            try:
+                select_and_show(kws, library, is_python=False, show_library_menu=regex is None)
+            except KeyboardInterrupt:
+                console.print("[red]Interruption detected. Exiting...[/red]")
+            return
+
+        console.print(f"[red]Library '{library}' not found or cannot be loaded as Robot library.[/red]")
+
+        if regex:
             console.print(f"[yellow]No keywords matching '{regex}' found.[/yellow]")
             return
 
-        if not regex and not kws:
-            console.print(f"[red]Library '{library}' has no public keywords.[/red]")
+        if not regex:
+            console.print(f"[yellow]Library '{library}' has no public keywords.[/yellow]")
             return
-
-        try:
-            select_and_show(kws, library, is_python=False)
-        except KeyboardInterrupt:
-            console.print("[red]Interruption detected. Exiting...[/red]")
-
         return
     
     # =============================================================================
@@ -307,3 +330,11 @@ def cli():
         f"[red]Unknown command:[/red] {args[0]}\n"
         "Use: rf-explorer --help"
     )
+
+
+def cli():
+    """CLI entry point with global Ctrl+C handling for non-interactive commands."""
+    try:
+        _cli_impl()
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Operation cancelled by user.[/yellow]")

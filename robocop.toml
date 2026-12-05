@@ -1,0 +1,23 @@
+[tool.robocop]
+include = [
+    "*.robot",
+    "*.resource",
+    "**/*.robot",
+    "**/*.resource",
+]
+
+[tool.robocop.lint]
+reports = [
+    "rules_by_id",
+    "scan_timer",
+    "return_status",
+]
+
+configure = [
+    "line-too-long.line_length=140",
+    "empty-lines-between-sections.empty_lines=2",
+    "too-many-calls-in-test-case.max_calls=20",
+    "too-many-calls-in-keyword.max_calls=15",
+    "too-many-arguments.max_args=9",
+    "number-of-returned-values.max_returns=7",
+]

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="rf-token" content="{{ token }}">
+  <title>RF Explorer | Automation workspace</title>
+  <link rel="stylesheet" href="/static/app.css?v={{ assets_version }}">
+  <style>html.operation-wait,html.operation-wait *{cursor:wait!important}#environment-package-heading{margin-top:24px}#page-environment .environment-library-table-wrap,#page-environment .environment-package-table-wrap{width:100%;max-height:45vh}#page-environment .environment-table{width:100%;table-layout:fixed}#page-environment .environment-table th:last-child{width:52px}.environment-package-name{font:inherit;color:inherit;text-align:left;padding:0;border:0;background:none}.environment-package-name:hover{text-decoration:underline}#environment-package-dialog{width:min(760px,94vw);max-height:90vh;overflow:auto}#environment-package-version{margin-top:5px;color:var(--muted);font-size:12px;font-weight:400}#environment-package-detail{max-height:75vh;overflow:auto}.package-detail-summary{margin:0 0 16px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}.package-detail-meta{margin:0}.package-detail-meta>div{display:grid;grid-template-columns:minmax(120px,28%) minmax(0,1fr);gap:12px;padding:9px 0;border-top:1px solid var(--line)}.package-detail-meta dt{color:var(--muted);font-size:12px;font-weight:600}.package-detail-meta dd{margin:0;font-size:13px;overflow-wrap:anywhere}.package-detail-meta a,.package-detail-list a{overflow-wrap:anywhere}.package-detail-section{margin-top:16px}.package-detail-section h3,.package-detail-section summary{font-size:13px;font-weight:600}.package-detail-list{margin:8px 0 0;padding-left:20px;font-size:13px;line-height:1.6}.package-detail-list li{overflow-wrap:anywhere}.package-detail-section details{border-top:1px solid var(--line);padding-top:9px;cursor:pointer}</style>
+  <script defer src="/static/htmx.min.js"></script>
+  <script defer src="/static/lucide.min.js"></script>
+  <script defer src="/static/app.js?v={{ assets_version }}"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark"><i data-lucide="radar"></i></span><span>RF Explorer<small>Automation workspace</small></span></a>
+    <nav aria-label="Workspace">
+      <button class="nav-item active" data-page="audits"><i data-lucide="scan-line"></i>Audits</button>
+      <button class="nav-item" data-page="libraries"><i data-lucide="library"></i>Libraries</button>
+      <button class="nav-item" data-page="search"><i data-lucide="search-code"></i>Keyword search</button>
+      <button class="nav-item" data-page="environment"><i data-lucide="monitor-cog"></i>Environment</button>
+      <button class="nav-item" data-page="sbom"><i data-lucide="shield-check"></i>SBOM &amp; Vulnerability</button>
+    </nav>
+    <div class="sidebar-bottom"><span class="status-dot"></span>Local session <span class="local-badge">127.0.0.1</span></div>
+  </aside>
+  <div class="shell">
+    <header class="topbar"><div><span class="eyebrow">WORKSPACE</span><h1 id="page-title">Repository audits</h1></div><div class="topbar-actions"><div id="interpreter-picker" class="interpreter-picker" hidden><label for="interpreter-select"><i data-lucide="box"></i>Python</label><select id="interpreter-select"></select><button type="button" id="interpreter-refresh" class="icon-button" title="Detect interpreters again" aria-label="Detect interpreters again"><i data-lucide="rotate-cw"></i></button></div><button id="environment-button" class="button subtle" hidden><i data-lucide="refresh-cw"></i><span>Scan environment</span></button></div></header>
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <main id="page-audits" class="page">
+      <div class="audit-layout">
+        <form id="audit-form" class="audit-form">
+          <section class="form-section" style="padding-bottom:6px"><h2>Project</h2>
+            <fieldset class="segmented"><legend class="sr-only">Project source</legend><label><input type="radio" name="source" value="local" checked><i data-lucide="folder"></i>Local folder</label><label><input type="radio" name="source" value="git"><i data-lucide="git-branch"></i>Git repository</label></fieldset>
+            <div id="local-source"><label for="project-path">Project directory</label><div class="input-action"><input id="project-path" name="path" placeholder="Path" autocomplete="off"><button type="button" id="browse-directory" class="icon-button" title="Browse folders" aria-label="Browse folders"><i data-lucide="folder-open"></i></button></div></div>
+            <div id="git-source" hidden><label for="project-url">Repository URL</label><input id="project-url" name="url" type="url" placeholder="https://gitlab.com/team/project.git">                        <label for="project-branch">Branch</label><input id="project-branch" name="branch" placeholder="Leave empty to use the default branch">
+              <details class="git-credentials" style="margin:6px 0 0;padding:0 2px"><summary style="padding:4px 0;cursor:pointer">Git credentials <span class="muted" style="font-size:12px">optional</span></summary>                <label for="git-username" style="display:block;margin:12px 0 6px">Username</label><input id="git-username" autocomplete="off" placeholder="Git username">
+                <label for="git-secret" style="display:block;margin:12px 0 6px">Password or token</label><input id="git-secret" type="password" autocomplete="new-password" placeholder="Password or personal access token" style="margin-bottom:8px">
+              </details></div>
+          </section>
+          <section class="form-section"><h2>Audit scope</h2><div class="check-grid">
+            <label><input type="checkbox" name="options" value="tests" checked>Suites &amp; tests</label><label><input type="checkbox" name="options" value="keywords" checked>User keywords</label>
+            <label><input type="checkbox" name="options" value="technical_keywords" checked>Library keywords</label><label><input type="checkbox" name="options" value="variables" checked>Variables</label>
+            <label><input type="checkbox" name="options" value="docs" checked>Documentation</label><label><input type="checkbox" name="options" value="executions" checked>Execution results</label>
+          </div><label for="library-filter">Library filter</label><input id="library-filter" name="library" placeholder="All imported libraries"></section>
+          <section class="form-section"><div class="section-heading"><h2>Static analysis</h2><label class="switch-label"><input type="checkbox" id="enable-robocop" checked>Robocop</label></div>
+            <label for="config-path">Configuration path <span class="muted">optional</span></label><input id="config-path" placeholder="Robocop discovery by default">
+            <label class="file-picker"><i data-lucide="upload"></i><span id="config-file-label">Upload TOML configuration</span><input id="config-file" type="file" accept=".toml"></label>
+            <button type="button" id="clear-config" class="text-button" hidden>Remove uploaded configuration</button>
+          </section>
+          <section class="form-section"><h2>Report</h2><label for="report-language">Language</label><select id="report-language"><option value="en">English</option><option value="fr">Fran&#231;ais</option><option value="fi">Suomi</option><option value="it">Italiano</option><option value="nl">Nederlands</option><option value="pt-br">Portugu&#234;s (Brasil)</option><option value="pt-pt">Portugu&#234;s (Portugal)</option></select><label class="check-line"><input type="checkbox" id="embed-artifacts">Embed Robot log and report artifacts</label></section>
+          <div class="form-footer"><button type="submit" class="button primary" id="run-audit"><i data-lucide="play"></i>Run audit</button></div>
+        </form>
+
+        <section class="audit-results" aria-label="Audit results">
+          <div class="result-header"><div><span class="eyebrow">AUDIT SESSION</span><h2 id="audit-name">No audit selected</h2></div><span id="audit-status" class="badge">Ready</span></div>
+          <div id="audit-stats" class="stat-row" hidden></div>
+          <div class="result-toolbar"><div class="view-tabs" role="tablist" aria-label="Audit output"><button class="active" data-output="report" role="tab">Report</button><button data-output="worker" role="tab">Task log</button></div><div class="result-actions"><button id="cancel-audit" class="button danger small" hidden><i data-lucide="square"></i>Cancel</button><a id="open-report" class="icon-button" target="_blank" rel="noopener" title="Open report" aria-label="Open report" hidden><i data-lucide="external-link"></i></a><a id="download-report" class="icon-button" title="Download HTML report" aria-label="Download HTML report" hidden><i data-lucide="download"></i></a><a id="download-json" class="icon-button" title="Download audit JSON" aria-label="Download audit JSON" hidden><i data-lucide="file-json"></i></a><a id="download-log" class="icon-button" title="Download raw Robocop log" aria-label="Download raw Robocop log" hidden><i data-lucide="file-down"></i></a></div></div>
+          <div id="report-panel" class="output-panel"><div id="audit-empty" class="empty-state"><i data-lucide="files"></i><h3>No report yet</h3><p id="audit-message" style="white-space:pre-wrap;overflow-wrap:anywhere;text-align:left">Select a project to start an audit.</p></div><iframe id="report-frame" title="Audit HTML report" sandbox="allow-scripts" hidden></iframe></div>
+          <pre id="worker-panel" class="log-panel" hidden></pre>
+        </section>
+      </div>
+      <section class="history-section"><div class="section-heading"><h2>Recent audits</h2><span class="muted">Stored locally</span></div><div id="audit-history" hx-get="/api/history?kind=audit" hx-trigger="load, every 4s, taskCreated from:body" hx-swap="innerHTML"><p class="muted">Loading audits...</p></div></section>
+    </main>
+
+    <main id="page-libraries" class="page" hidden>
+      <form id="library-form" class="inline-form"><label>Language<select id="library-language"><option value="robot">Robot Framework</option><option value="python">Python</option></select></label><label class="grow">Library / module<span class="input-clear"><input id="library-name" list="library-suggestions" placeholder="SeleniumLibrary, BuiltIn, Browser" required autocomplete="off"><button type="button" class="clear-input" data-clear="library-name" title="Clear" aria-label="Clear library or module"><i data-lucide="x"></i></button></span><datalist id="library-suggestions"></datalist></label><button class="button primary" type="submit"><i data-lucide="book-open"></i>Explore</button><a id="open-libdoc" class="button subtle" hidden target="_blank" rel="noopener"><i data-lucide="external-link"></i>Open Libdoc</a><a id="download-libdoc" class="button subtle" hidden download><i data-lucide="download"></i>Download Libdoc</a></form>
+      <div id="environment-info" class="environment-info" hidden></div>
+      <div class="explorer-layout"><aside class="entry-list"><div class="entry-list-heading"><h2><span id="member-title">Keywords</span> <span id="member-count" class="badge">0</span></h2><input id="member-filter" type="search" placeholder="Filter keywords..."></div><button type="button" id="library-overview" class="overview-entry" hidden><i data-lucide="book-open"></i><span>Library / module documentation</span></button><div id="library-members"><div class="empty-list">No library loaded</div></div></aside><section id="library-documentation" class="documentation"><div class="empty-state"><i data-lucide="book-open"></i><h3>No library selected</h3></div></section></div>
+    </main>
+
+    <main id="page-search" class="page" hidden>
+      <form id="search-form" class="inline-form"><label class="grow">Keyword or regular expression<input id="keyword-pattern" placeholder="Browser | JSON" required maxlength="200"></label><button class="button primary" type="submit"><i data-lucide="search"></i>Search keywords</button></form>
+      <div class="search-heading"><h2>Results <span id="search-count" class="badge">0</span></h2><input id="search-filter" type="search" placeholder="Filter results..."></div>
+      <div class="explorer-layout"><aside class="entry-list"><div id="search-members"><div class="empty-list">No search performed</div></div></aside><section id="search-documentation" class="documentation"><div class="empty-state"><i data-lucide="search-code"></i><h3>No keyword selected</h3></div></section></div>
+    </main>
+    <main id="page-environment" class="page" hidden>
+      <p id="environment-status" class="environment-info" role="status">No environment scan yet.</p>
+      <section id="environment-results" hidden>
+        <dl class="environment-meta"><div><dt>Python</dt><dd id="environment-python"></dd></div><div><dt>Robot Framework</dt><dd id="environment-robot"></dd></div><div class="environment-interpreter"><dt>Interpreter</dt><dd id="environment-interpreter"></dd></div></dl>
+        <div id="environment-stats" class="stat-row"></div>
+        <div class="inline-form"><label class="grow">Libraries / modules<input id="environment-filter" type="search" placeholder="Filter libraries and modules..."></label><label>Type<select id="environment-type"><option value="all">All</option><option value="robot">Robot Framework</option><option value="python">Python</option></select></label><span id="environment-count" class="badge" aria-live="polite">0</span></div>
+        <div class="environment-table-wrap environment-library-table-wrap"><table class="environment-table"><thead><tr><th scope="col">Libraries / modules</th><th scope="col">Type</th><th scope="col">Keywords</th><th scope="col">Functions / classes</th><th scope="col"><span class="sr-only">Explore library</span></th></tr></thead><tbody id="environment-rows"></tbody></table></div>
+        <div id="environment-package-heading" class="section-heading"><h2>Packages</h2><span id="environment-package-count" class="badge" aria-live="polite">0</span></div>
+        <div class="inline-form"><input id="environment-package-filter" type="search" aria-label="Filter packages or versions" placeholder="Filter packages or versions..."></div>
+        <div class="environment-table-wrap environment-package-table-wrap"><table class="environment-table"><thead><tr><th scope="col">Name</th><th scope="col">Version</th></tr></thead><tbody id="environment-package-rows"></tbody></table></div>
+      </section>
+    </main>
+    <main id="page-sbom" class="page" hidden>
+      <div class="audit-layout">
+        <form id="sbom-form" class="audit-form">
+          <section class="form-section"><h2>Python environment</h2>
+            <label for="sbom-target">Virtual environment or interpreter <span class="muted">optional</span></label>
+            <div class="input-action"><input id="sbom-target" list="interpreter-paths" placeholder="Server interpreter" autocomplete="off"><datalist id="interpreter-paths"></datalist><button type="button" id="sbom-browse" class="icon-button" title="Browse folders" aria-label="Browse folders"><i data-lucide="folder-open"></i></button></div>
+            <p class="form-hint">Venv or conda folder, or a python executable.<br>RF Explorer does not need to be installed in it.</p>
+          </section>
+          <section class="form-section"><h2>Scope</h2>
+            <label for="sbom-library">Library <span class="muted">optional</span></label><input id="sbom-library" placeholder="Whole environment" autocomplete="off">
+            <p class="form-hint">Distribution name, with its transitive dependencies.</p>
+          </section>
+          <section class="form-section"><div class="section-heading"><h2>Security</h2><label class="switch-label"><input type="checkbox" id="sbom-audit" checked>Vulnerability audit</label></div>
+            <p class="form-hint">Sends package names and versions to PyPI advisories, and advisory IDs to OSV for severities. No source code is sent.</p>
+          </section>
+          <div class="form-footer"><button type="submit" class="button primary" id="run-sbom"><i data-lucide="play"></i>Generate SBOM</button></div>
+        </form>
+        <section class="audit-results" aria-label="SBOM results">
+          <div class="result-header"><div><span class="eyebrow">SBOM REPORT</span><h2 id="sbom-name">No report yet</h2></div><span id="sbom-status" class="badge">Ready</span></div>
+          <div id="sbom-stats" class="stat-row" hidden></div>
+          <div class="result-toolbar"><div class="view-tabs" role="tablist" aria-label="SBOM output"><button class="active" data-sbom-output="report" role="tab">Report</button><button data-sbom-output="worker" role="tab">Task log</button></div><div class="result-actions"><button id="cancel-sbom" class="button danger small" hidden><i data-lucide="square"></i>Cancel</button><a id="sbom-open" class="icon-button" target="_blank" rel="noopener" title="Open report" aria-label="Open report" hidden><i data-lucide="external-link"></i></a><a id="sbom-html" class="icon-button" title="Download HTML report" aria-label="Download HTML report" hidden><i data-lucide="download"></i></a><a id="sbom-excel" class="icon-button" title="Download Excel report" aria-label="Download Excel report" hidden><i data-lucide="file-spreadsheet"></i></a><a id="sbom-json" class="icon-button" title="Download CycloneDX JSON" aria-label="Download CycloneDX JSON" hidden><i data-lucide="file-json"></i></a><a id="sbom-vulnerabilities" class="icon-button" title="Download vulnerabilities JSON" aria-label="Download vulnerabilities JSON" hidden><i data-lucide="shield-alert"></i></a></div></div>
+          <div id="sbom-report-panel" class="output-panel"><div id="sbom-empty" class="empty-state"><i data-lucide="shield-check"></i><h3>No SBOM yet</h3><p id="sbom-message">Choose an environment to generate its SBOM.</p></div><iframe id="sbom-frame" title="SBOM HTML report" sandbox="allow-scripts" hidden></iframe></div>
+          <pre id="sbom-log" class="log-panel" hidden></pre>
+        </section>
+      </div>
+      <section class="history-section"><div class="section-heading"><h2>Recent SBOMs</h2><span class="muted">Stored locally</span></div><div id="sbom-history" hx-get="/api/history?kind=sbom" hx-trigger="load, every 4s, taskCreated from:body" hx-swap="innerHTML"><p class="muted">Loading SBOMs...</p></div></section>
+    </main>
+    <footer class="app-footer"><span>RF Explorer</span><span id="connection-state">Local automation workspace</span></footer>
+  </div>
+  <dialog id="directory-dialog"><div class="dialog-heading"><h2>Select project folder</h2><button class="icon-button" id="close-directory" aria-label="Close"><i data-lucide="x"></i></button></div><form id="directory-path-form" class="input-action"><input id="directory-path" aria-label="Directory path"><button type="button" id="go-directory" class="icon-button" aria-label="Go to directory"><i data-lucide="arrow-right"></i></button></form><button id="directory-parent" class="text-button"><i data-lucide="arrow-up"></i>Parent directory</button><div id="directory-children" class="directory-children"></div><div class="dialog-footer"><button id="select-directory" class="button primary"><i data-lucide="folder-check"></i>Select folder</button></div></dialog>
+  <dialog id="interpreter-dialog"><div class="dialog-heading"><h2>Add Python interpreter</h2><button class="icon-button" id="close-interpreter" aria-label="Close"><i data-lucide="x"></i></button></div><form id="interpreter-form"><label for="interpreter-path">Venv or conda folder, or a python executable</label><div class="input-action"><input id="interpreter-path" autocomplete="off" required><button type="button" id="interpreter-browse" class="icon-button" title="Browse folders" aria-label="Browse folders"><i data-lucide="folder-open"></i></button></div><p class="form-hint">RF Explorer does not need to be installed in it.</p><p id="interpreter-error" class="form-hint error-text" role="alert" hidden></p><div class="dialog-footer"><button type="submit" class="button primary" id="interpreter-use"><i data-lucide="check"></i>Use interpreter</button></div></form></dialog>
+  <dialog id="environment-package-dialog"><div class="dialog-heading"><div><h2 id="environment-package-title">Package details</h2><p id="environment-package-version"></p></div><button class="icon-button" id="close-environment-package" aria-label="Close package details"><i data-lucide="x"></i></button></div><div id="environment-package-detail" aria-live="polite">Loading package details...</div></dialog>
+</body>
+</html>

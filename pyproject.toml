@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lib-explorer"
-version = "1.1.0"
-description = "A CLI tool for exploring Python modules and Robot Framework libraries"
+version = "1.2.0"
+description = "A web and CLI toolkit for exploring Robot Framework projects and Python environments"
 readme = "README.md"
 requires-python = ">=3.9"
 
@@ -20,6 +20,15 @@ dependencies = [
     "InquirerPy>=0.3.4",
     "robotframework >=6.0",
     "Pygments>=2.15",
+    "openpyxl>=3.0",
+    "PyYAML>=6.0",
+    "python-docx>=1.1",
+    "python-pptx>=1.0",
+    "robotframework-robocop>=6.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "Jinja2>=3.1",
+    "bleach>=6.0",
 ]
 
 keywords = ["robotframework", "documentation", "interactive", "cli", "python"]
@@ -31,3 +40,45 @@ Issues = "https://github.com/khaledlim/rf-explorer/issues"
 
 [project.scripts]
 rf-explorer = "rf_explorer.cli:cli"
+
+[tool.setuptools.data-files]
+"share/lib-explorer" = ["robocop.toml"]
+
+[tool.setuptools.package-data]
+"rf_explorer.web" = ["templates/*.html", "static/*"]
+
+[project.optional-dependencies]
+analysis = []
+web = []
+sbom = [
+    "cyclonedx-bom>=7.5,<8",
+    "cvss>=3.2",
+    "packaging>=24",
+    "packageurl-python>=0.16",
+    "pip-audit>=2.9,<2.10; python_version < '3.10'",
+    "pip-audit>=2.10,<3; python_version >= '3.10'",
+]
+
+[tool.robocop]
+include = [
+    "*.robot",
+    "*.resource",
+    "**/*.robot",
+    "**/*.resource",
+]
+
+[tool.robocop.lint]
+reports = [
+    "rules_by_id",
+    "scan_timer",
+    "return_status",
+]
+
+configure = [
+    "line-too-long.line_length=140",
+    "empty-lines-between-sections.empty_lines=2",
+    "too-many-calls-in-test-case.max_calls=20",
+    "too-many-calls-in-keyword.max_calls=15",
+    "too-many-arguments.max_args=9",
+    "number-of-returned-values.max_returns=7",
+]

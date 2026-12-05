@@ -7,7 +7,7 @@ All code is functional-only: no UI / Rich printing here.
 import pkgutil
 import re, os, shutil
 from pathlib import Path
-import subprocess
+from collections import OrderedDict
 import warnings
 import sysconfig
 import logging
@@ -152,32 +152,28 @@ console = Console()
 # ---------------------------------------------------------------------------
 
 def list_installed_packages(filter_value=None):
-    """Display pip list using Rich, with optional filtering."""
+    """Display installed distributions with optional filtering."""
+    filtered_rows = []
+
     try:
-        raw = subprocess.check_output(["pip", "list"], text=True)
+        distributions = md.distributions()
     except Exception as e:
         console.print(f"[red]Error: {e}[/red]")
         return
 
-    lines = raw.splitlines()[2:]  # Skip header
-
-    filtered_rows = []
-
-    for line in lines:
-        if not line.strip():
+    for dist in distributions:
+        pkg = dist.metadata.get("Name") or dist.metadata.get("Summary") or dist.name
+        ver = dist.version or "-"
+        if not pkg:
             continue
-
-        parts = line.split()
-        if len(parts) < 2:
-            continue
-
-        pkg, ver = parts[0], parts[1]
 
         # Filter
         if filter_value and filter_value.lower() not in pkg.lower():
             continue
 
         filtered_rows.append((pkg, ver))
+
+    filtered_rows.sort(key=lambda row: row[0].lower())
 
     # No results
     if filter_value and not filtered_rows:
@@ -256,6 +252,158 @@ def is_stdlib_module(module):
 # Return True if a standard python module
 # ---------------------------------------------------------------------------
 
+def build_libdoc_spec_with_dummies(lib_name):
+    """Return 'LibName::_::_' for each required __init__ arg, or None."""
+    try:
+        mod = importlib.import_module(lib_name)
+    except Exception:
+        return None
+
+    cls = getattr(mod, lib_name.split(".")[-1], None)
+    if not inspect.isclass(cls):
+        cls = None
+        for _, obj in inspect.getmembers(mod, inspect.isclass):
+            if obj.__module__ == getattr(mod, "__name__", lib_name):
+                cls = obj
+                break
+
+    if cls is None:
+        return None
+
+    try:
+        sig = inspect.signature(cls.__init__)
+        required = [
+            p for p in sig.parameters.values()
+            if p.name != "self"
+            and p.default is inspect.Parameter.empty
+            and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        ]
+        if not required:
+            return None
+        dummies = "::".join("_" for _ in required)
+        return f"{lib_name}::{dummies}"
+    except Exception:
+        return None
+
+
+def _find_robot_library_class(mod, lib_name):
+    cls = getattr(mod, lib_name.split(".")[-1], None)
+    if inspect.isclass(cls):
+        return cls
+
+    for _, obj in inspect.getmembers(mod, inspect.isclass):
+        if obj.__module__.startswith(getattr(mod, "__name__", lib_name)):
+            return obj
+
+    return None
+
+
+def build_libdoc_spec_with_safe_defaults(lib_name):
+    """Return a libdoc spec that uses defaults and disables strict init flags when possible."""
+    try:
+        mod = importlib.import_module(lib_name)
+    except Exception:
+        return None
+
+    cls = _find_robot_library_class(mod, lib_name)
+    if cls is None:
+        return None
+
+    try:
+        sig = inspect.signature(cls.__init__)
+    except Exception:
+        return None
+
+    values = []
+    has_values = False
+
+    for param in sig.parameters.values():
+        if param.name == "self" or param.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
+            continue
+
+        if param.default is inspect.Parameter.empty:
+            values.append("_")
+            has_values = True
+            continue
+
+        value = param.default
+        if (
+            isinstance(value, bool)
+            and value is True
+            and any(token in param.name.lower() for token in ("require", "load", "strict", "validate", "check"))
+        ):
+            value = False
+
+        if value is None:
+            values.append("None")
+            has_values = True
+        else:
+            values.append(str(value))
+            has_values = True
+
+    if not has_values:
+        return None
+
+    return f"{lib_name}::" + "::".join(values)
+
+
+def iter_robot_library_candidates(name):
+    """Yield likely importable Robot library names for a user-supplied value."""
+    if not name:
+        return []
+
+    candidates = [name]
+    normalized = name.replace("-", "_")
+    if normalized != name:
+        candidates.append(normalized)
+
+    dist_names = OrderedDict.fromkeys((name, normalized, name.lower(), normalized.lower()))
+    for dist_name in dist_names:
+        try:
+            dist = md.distribution(dist_name)
+        except Exception:
+            continue
+
+        top_level = dist.read_text("top_level.txt") or ""
+        for line in top_level.splitlines():
+            line = line.strip()
+            if line and line not in candidates:
+                candidates.append(line)
+
+    return candidates
+
+
+def load_robot_library_doc(name):
+    """Return (libdoc, resolved_name) for the first usable Robot library candidate."""
+    for candidate in iter_robot_library_candidates(name):
+        try:
+            libdoc = LibraryDocumentation(candidate)
+            delete_log_files()
+            return libdoc, candidate
+        except Exception as e:
+            specs = []
+            dummy_spec = build_libdoc_spec_with_dummies(candidate)
+            safe_spec = build_libdoc_spec_with_safe_defaults(candidate)
+
+            if dummy_spec:
+                specs.append(dummy_spec)
+            if safe_spec and safe_spec not in specs:
+                specs.append(safe_spec)
+
+            for spec in specs:
+                try:
+                    libdoc = LibraryDocumentation(spec)
+                    delete_log_files()
+                    return libdoc, candidate
+                except Exception:
+                    continue
+
+    return None, None
+
+
 def is_robot_library(name):
 
     BUILTIN_LIBRARIES = {
@@ -275,32 +423,28 @@ def is_robot_library(name):
         return True
 
     # libdoc detection
-    try:
-        libdoc = LibraryDocumentation(name)
-    except Exception:
-        return False
-    delete_log_files()
+    libdoc, resolved_name = load_robot_library_doc(name)
 
-    # Must have keywords
-    # if not any(not kw.name.startswith("_") for kw in libdoc.keywords):
-    #     return False
-
-    # Dynamic / hybrid / class libraries
-    if getattr(libdoc, "library_type", None) in ("DYNAMIC", "HYBRID", "CLASS"):
-        return True
+    if libdoc is None:
+        pass  # continue to attribute / distribution checks
+    else:
+        # Dynamic / hybrid / class libraries
+        if libdoc.keywords or getattr(libdoc, "library_type", None) in ("DYNAMIC", "HYBRID", "CLASS"):
+            return True
 
     # Check Python classes for robot attributes
-    try:
-        module = importlib.import_module(name)
-        for _, cls in inspect.getmembers(module, inspect.isclass):
-            if any(hasattr(cls, a) for a in (
-                "ROBOT_LIBRARY_VERSION",
-                "ROBOT_LIBRARY_SCOPE",
-                "ROBOT_LIBRARY_DOC_FORMAT"
-            )):
-                return True
-    except Exception:
-        pass
+    for candidate in iter_robot_library_candidates(name):
+        try:
+            module = importlib.import_module(candidate)
+            for _, cls in inspect.getmembers(module, inspect.isclass):
+                if any(hasattr(cls, a) for a in (
+                    "ROBOT_LIBRARY_VERSION",
+                    "ROBOT_LIBRARY_SCOPE",
+                    "ROBOT_LIBRARY_DOC_FORMAT"
+                )):
+                    return True
+        except Exception:
+            continue
 
     try:
         dist = md.distribution(name)

@@ -19,6 +19,25 @@ from rf_explorer.utils import (
 console = Console()
 
 
+def show_robot_library_doc(libdoc, library_name):
+    console.print(Panel(library_name, title="[bold magenta]Library[/bold magenta]", expand=False))
+    if libdoc.version:
+        console.print(f"[bold magenta]Version:[/bold magenta] {libdoc.version}")
+    if libdoc.scope:
+        console.print(f"[bold magenta]Scope:[/bold magenta] {libdoc.scope}")
+    console.print("\n[bold magenta]Description:[/bold magenta]\n")
+    if libdoc.doc:
+        render_robot_doc(libdoc.doc)
+    else:
+        console.print("[grey58]No library documentation available.[/grey58]")
+    for initializer in libdoc.inits:
+        show_robot_doc(
+            {"name": library_name, "args": initializer.args, "doc": initializer.doc},
+            library_name,
+            title="Initialization",
+        )
+
+
 # ------------------------------------------------------------------------------------------
 # Render raw Robot Framework doc text into Rich-friendly Markdown-like output
 # ------------------------------------------------------------------------------------------
@@ -62,7 +81,7 @@ def render_robot_doc(text: str):
 # Main Keyword Renderer
 # ------------------------------------------------------------------------------------------
 
-def show_robot_doc(kw: dict, library_name: str):
+def show_robot_doc(kw: dict, library_name: str, title="Keyword"):
     """
     Display a full Robot Framework keyword documentation block:
         - title panel
@@ -78,7 +97,7 @@ def show_robot_doc(kw: dict, library_name: str):
     console.print(
         Panel(
             f"[bold blue]{kw['name']}[/bold blue]",
-            title="[bold magenta]Keyword[/bold magenta]",
+            title=f"[bold magenta]{title}[/bold magenta]",
             expand=False,
         )
     )
@@ -203,7 +222,7 @@ def show_robot_doc(kw: dict, library_name: str):
                 background_color="#262626",
                 line_numbers=False,
             )
-        )
+            )
         console.print("")
         rst_buf.clear()
         rst_lang = None

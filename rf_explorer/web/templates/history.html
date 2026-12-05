@@ -1,0 +1,5 @@
+{% if jobs %}
+<div class="history-table-wrap"><table class="history-table"><thead><tr><th>Project</th><th>Status</th><th>Started</th><th></th></tr></thead><tbody>
+{% for job in jobs %}<tr><td>{% if job.kind == 'sbom' %}<span class="muted" style="font-size:12px;margin-right:6px">SBOM</span>{% endif %}<button class="history-open" data-job="{{ job.id }}" title="{{ job.label }}">{{ job.label }}</button></td><td><span class="badge {{ job.status }}">{{ job.status }}</span></td><td><time datetime="{{ job.created }}">{{ job.created[:19].replace('T', ' ') }} UTC</time></td><td><button class="icon-button" data-job="{{ job.id }}" title="Open" aria-label="Open"><i data-lucide="arrow-up-right"></i></button><button class="icon-button" data-delete-job="{{ job.id }}" title="Delete" aria-label="Delete"><i data-lucide="trash-2"></i></button></td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="history-empty">{% if kind == 'audit' %}No Audits yet.{% else %}No SBOMs yet.{% endif %}</div>{% endif %}
