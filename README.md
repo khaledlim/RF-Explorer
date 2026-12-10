@@ -189,6 +189,28 @@ or could not be fully checked. A target matching the latest PyPI release is
 marked **latest**, as in the vulnerability table. No packages are installed. This is not a Conda solve,
 an extras or distribution-file compatibility check, or a runtime test.
 
+### Troubleshooting: CycloneDX not found on Linux
+
+CycloneDX is installed automatically as a dependency of `lib-explorer`. If
+RF Explorer 1.2.x reports `No module named cyclonedx_py` when generating a SBOM,
+run RF Explorer in a dedicated environment (venv or pipx), or ask your
+administrator to make CycloneDX available to the Python interpreter running
+the RF Explorer server.
+
+install CycloneDX and check that it is available without user-site packages:
+
+```bash
+sudo env PYTHONNOUSERSITE=1 /usr/bin/python3 -m pip install --no-user 'cyclonedx-bom==7.6.0'
+PYTHONNOUSERSITE=1 /usr/bin/python3 -m cyclonedx_py --version
+```
+
+Replace `/usr/bin/python3` in both commands if the server uses a different
+interpreter. If pip reports `externally-managed-environment`, do not override
+that protection; use a dedicated environment or follow your server's package
+installation policy. Run the verification and restart RF Explorer with your
+normal user account, then generate a new SBOM. You do not need to install
+CycloneDX in the environment being audited.
+
 ## Examples
 
 ### Explore a Python module
