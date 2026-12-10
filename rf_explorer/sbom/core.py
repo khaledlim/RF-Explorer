@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,10 +30,11 @@ class ReportError(RuntimeError):
     """Collection or audit failure."""
 
 
-def run(command: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def run(command: list[str], timeout: int, *, cwd: Path | None = None,
+        env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, check=False)
+                              errors="replace", timeout=timeout, check=False, cwd=cwd, env=env)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ReportError(f"Cannot complete command {command[0]}: {error}") from error
 
@@ -97,7 +99,10 @@ def collect(target: str | Path | None, library: str | None,
             if not project.is_file():
                 raise ReportError(f"Project metadata not found: {project}")
             command.extend(["--pyproject", str(project)])
-        process = run(command, timeout)
+        env = {key: value for key, value in os.environ.items()
+               if key.upper() not in {"PYTHONPATH", "PYTHONHOME"}}
+        env["PYTHONNOUSERSITE"] = "1"
+        process = run(command, timeout, cwd=output.parent, env=env)
         if process.returncode:
             raise ReportError(f"CycloneDX failed:\n{process.stderr or process.stdout}")
         if process.stderr.strip():

@@ -104,7 +104,7 @@ def analyze_impact(audit: dict, python: Path, timeout: int) -> list[dict]:
     if not any(row["target"] for row in rows):
         return rows
     try:
-        process = run([str(python), "-B", "-c", SNAPSHOT], timeout)
+        process = run([str(python), "-I", "-B", "-c", SNAPSHOT], timeout)
         if process.returncode:
             raise ReportError("Could not read installed package metadata")
         snapshot = json.loads(process.stdout)

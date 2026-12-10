@@ -1,10 +1,13 @@
 import copy
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +17,7 @@ from openpyxl import load_workbook
 
 from rf_explorer.sbom.cli import ASCII_LOGO, main
 from rf_explorer.sbom.core import (
-    ReportError, advisory_severity, audit_bom, environment_name, generate, resolve_python, select_library,
+    ReportError, advisory_severity, audit_bom, collect, environment_name, generate, resolve_python, select_library,
 )
 from rf_explorer.sbom.reports import write_reports
 
@@ -68,6 +71,29 @@ class SbomReporterTests(unittest.TestCase):
     def test_environment_name_for_conda_and_venv_interpreters(self):
         self.assertEqual(environment_name(Path("miniconda", "envs", "robot75", "python.exe")), "robot75")
         self.assertEqual(environment_name(Path("project", ".venv", "Scripts", "python.exe")), ".venv")
+
+    def test_inventory_excludes_packages_injected_by_pythonpath(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "venv"
+            venv.EnvBuilder().create(target)
+            python = resolve_python(target)
+            site_packages = Path(subprocess.check_output(
+                [str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                text=True,
+            ).strip())
+            injected = root / "injected"
+            for name in ("Faker", "pip"):
+                for directory, version in ((site_packages, "1.0"), (injected, "99.0")):
+                    metadata = directory / f"{name.lower()}-{version}.dist-info"
+                    metadata.mkdir(parents=True)
+                    (metadata / "METADATA").write_text(
+                        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8"
+                    )
+            with patch.dict(os.environ, {"PYTHONPATH": str(injected)}):
+                bom = collect(python, None, None, 60)
+            self.assertEqual({(c["name"].lower(), c["version"]) for c in bom["components"]},
+                             {("faker", "1.0"), ("pip", "1.0")})
 
     def test_no_audit_and_format_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,7 +208,7 @@ class SbomReporterTests(unittest.TestCase):
             target.touch()
             [report] = generate(target, output_dir=tmp, formats=["html"], audit=True)
             html = report.read_text(encoding="utf-8")
-            self.assertEqual(read_metadata.call_args.args[0][:3], [str(target), "-B", "-c"])
+            self.assertEqual(read_metadata.call_args.args[0][:4], [str(target), "-I", "-B", "-c"])
             self.assertEqual(lookup.call_count, 4)
         impact = html.split('<section id="remediation-impact">', 1)[1]
         self.assertIn(">Remediation impact</span>", impact)

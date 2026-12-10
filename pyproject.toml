@@ -47,6 +47,10 @@ Issues = "https://github.com/khaledlim/rf-explorer/issues"
 [project.scripts]
 rf-explorer = "rf_explorer.cli:cli"
 
+[tool.setuptools.packages.find]
+include = ["rf_explorer", "rf_explorer.*"]
+namespaces = false
+
 [tool.setuptools.data-files]
 "share/lib-explorer" = ["robocop.toml"]
 

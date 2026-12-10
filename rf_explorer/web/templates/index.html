@@ -97,8 +97,8 @@
         <form id="sbom-form" class="audit-form">
           <section class="form-section"><h2>Python environment</h2>
             <label for="sbom-target">Virtual environment or interpreter <span class="muted">optional</span></label>
-            <div class="input-action"><input id="sbom-target" list="interpreter-paths" placeholder="Server interpreter" autocomplete="off"><datalist id="interpreter-paths"></datalist><button type="button" id="sbom-browse" class="icon-button" title="Browse folders" aria-label="Browse folders"><i data-lucide="folder-open"></i></button></div>
-            <p class="form-hint">Venv or conda folder, or a python executable.<br>RF Explorer does not need to be installed in it.</p>
+            <div class="input-action"><input id="sbom-target" list="interpreter-paths" placeholder="Use selected interpreter" autocomplete="off"><datalist id="interpreter-paths"></datalist><button type="button" id="sbom-browse" class="icon-button" title="Browse folders" aria-label="Browse folders"><i data-lucide="folder-open"></i></button></div>
+            <p class="form-hint">Leave blank to use the selected Python interpreter. Enter a venv, conda folder, or Python executable to override it.</p>
           </section>
           <section class="form-section"><h2>Scope</h2>
             <label for="sbom-library">Library <span class="muted">optional</span></label><input id="sbom-library" placeholder="Whole environment" autocomplete="off">

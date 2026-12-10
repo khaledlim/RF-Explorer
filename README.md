@@ -29,8 +29,10 @@ library documentation, find reusable keywords, and generate an SBOM.
 python -m pip install lib-explorer
 ```
 
-Web support and Robocop analysis are included by default.
-The legacy `lib-explorer[web]` and `lib-explorer[analysis]` extras remain accepted for compatibility.
+The standard installation includes the web interface, Robocop analysis, SBOM
+generation, and vulnerability auditing. No extras are required.
+The legacy `lib-explorer[web]`, `lib-explorer[analysis]`, and `lib-explorer[sbom]`
+install commands still work for compatibility.
 
 ## Quick Start
 
@@ -61,6 +63,42 @@ rf-explorer stop
 
 Open the local URL printed by the command (normally `http://127.0.0.1:8765`).
 Stop the server with Ctrl+C or `rf-explorer stop` from another terminal.
+
+### Screenshots
+
+**Run an audit**
+
+![RF Explorer interface for configuring and starting an audit](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/01-lancer-un-audit.png)
+
+**Audit report**
+
+![Standalone Robot Framework audit report showing the demo-rbw project overview](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/02-rapport-audit.png)
+
+**Robocop findings**
+
+![Robocop findings filtered by rule in the audit report](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/07-analyse-robocop.png)
+
+**Test graph**
+
+![Graph of Robot Framework tests](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/03-graphe-des-tests.png)
+
+**Python environment**
+
+![Environment page showing Python interpreter and package information](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/04-environnement.png)
+
+![Robot Framework package details in the Environment page](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/06-details-package-robotframework.png)
+
+**Keyword documentation**
+
+![Documentation for Robot Framework keywords](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/05-documentation-mots-cles.png)
+
+**Keyword search**
+
+![Keyword search results for JSON](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/08-recherche-keywords.png)
+
+**SBOM and vulnerability report**
+
+![Standalone SBOM report with component and dependency totals and the first rows of the component inventory](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/09-sbom-vulnerabilites.png)
 
 ### Team server (network access, no login)
 
@@ -126,18 +164,26 @@ rf-explorer audit --path <folder-path> --tests --keywords --technical-keywords -
 
 ## SBOM remediation impact
 
-Install the optional dependencies first:
+The standard installation includes SBOM generation and vulnerability auditing:
 
 ```bash
-python -m pip install "lib-explorer[sbom]"
+python -m pip install lib-explorer
 ```
 
 Generate an audited HTML SBOM by enabling the vulnerability check in the web
-interface or by running `rf-explorer sbom --audit`. The report opens
+interface or by running `rf-explorer sbom --audit`. In the web interface, the
+SBOM uses the selected Python interpreter unless you enter a different
+environment path. It excludes packages injected through `PYTHONPATH` or the
+user site. The report opens
 in English and offers the same seven languages as the audit report. It ends
-with **Remediation impact**. Each fix listed by an advisory
+with **Remediation impact**. The inventory keeps all detected installations and
+flags distributions with multiple installed versions. The audit checks each
+distinct distribution/version pair once, without changing the target environment.
+Each fix listed by an advisory
 is checked separately against the declared Python requirements of the selected
 environment, including packages outside a library-scoped inventory. The report
+groups equivalent target versions and only flags ambiguous installed metadata
+when it affects the update being checked. The report
 shows only targets with blockers, existing conflicts, or fixes that are missing
 or could not be fully checked. A target matching the latest PyPI release is
 marked **latest**, as in the vulnerability table. No packages are installed. This is not a Conda solve,
@@ -180,7 +226,10 @@ When the web app opens, it loads the cached **Environment** results for the last
 selected Python interpreter (the server interpreter by default). If no result
 exists, it starts a scan in the background or follows one already in progress.
 **Environment** shows a wait cursor while the scan is running.
-**Scan environment** lets you refresh the results manually.
+The **Environment** page shows the hostname and OS of the scan
+worker, alongside the selected Python version and interpreter path. The
+hostname is not included in SBOM exports. **Scan environment**
+refreshes the results manually, including older results without system information.
 
 On Windows, Linux, and macOS, RF Explorer looks for interpreters on `PATH` and
 in common Conda, pyenv, and virtual environment locations. To discover Python
@@ -188,8 +237,11 @@ environments in additional trusted folders, set `RF_EXPLORER_INTERPRETER_ROOTS`
 before starting the web app. Use absolute paths separated by `;` on Windows
 or `:` on Linux and macOS. For example, use `D:\Projects;E:\Automation` on
 Windows or `$HOME/projects:/opt/automation` on Linux and macOS. Discovery is
-bounded and probes the Python executables it finds; do not add untrusted folders.
+bounded and checks immediate children of configured folders before searching
+deeper. It probes the Python executables it finds; do not add untrusted folders.
 You can also enter a specific interpreter or environment folder in the Python picker.
+Enter a path on the machine that runs RF Explorer (for example,
+`/home/user/project/.venv/bin/python` or `D:\Projects\Robot\.venv\Scripts\python.exe`).
 
 ### Search Robot keywords globally
 
