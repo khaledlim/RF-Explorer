@@ -233,6 +233,8 @@ function renderEnvironment(data){
 	byId('connection-state').textContent='Python '+data.python_version+' | '+data.robot.length+' Robot libraries';
 	byId('environment-results').hidden=false;byId('environment-status').textContent='Last scan: '+new Date(state.environmentUpdated).toLocaleTimeString();
 	byId('environment-python').textContent=data.python_version;byId('environment-robot').textContent=data.robot_version||'—';byId('environment-interpreter').textContent=data.interpreter;
+	byId('environment-hostname').textContent=data.hostname||'—';
+	byId('environment-os').textContent=data.operating_system||'—';
 	const stats=byId('environment-stats');stats.replaceChildren();
 	for(const [label,value] of [['Robot libraries',data.robot.length],['Python modules',data.python.length],['Available keywords',data.robot.reduce((total,entry)=>total+entry[1],0)],['Installed packages',data.packages.length]]){const stat=document.createElement('div');stat.className='stat';const number=document.createElement('strong');number.textContent=value;const caption=document.createElement('span');caption.textContent=label;stat.append(number,caption);stats.append(stat);}
 	updateLibrarySuggestions();

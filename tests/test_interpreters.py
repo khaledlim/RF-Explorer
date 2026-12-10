@@ -86,6 +86,28 @@ class InterpreterDiscoveryTests(unittest.TestCase):
         self.assertIn((first, "venv"), found)
         self.assertIn((second, "venv"), found)
 
+    def test_configured_root_checks_direct_venvs_before_slow_subtree(self):
+        first, _ = self.make_environment("configured/venv-one")
+        second, _ = self.make_environment("configured/venv-two")
+        slow = first.parent / "zrbf"
+        slow.mkdir()
+        scandir = os.scandir
+        elapsed = 0.0
+
+        def scan_directory(folder):
+            nonlocal elapsed
+            if folder == slow:
+                elapsed = 2.0
+            return scandir(folder)
+
+        with patch.dict(os.environ, {"RF_EXPLORER_INTERPRETER_ROOTS": str(first.parent)}), \
+                patch.object(interpreters.os, "scandir", side_effect=scan_directory), \
+                patch.object(interpreters.time, "monotonic", side_effect=lambda: elapsed):
+            found = interpreters._local_venv_candidates()
+
+        self.assertIn((first, "venv"), found)
+        self.assertIn((second, "venv"), found)
+
     def test_linked_virtualenvs_keep_their_own_interpreters(self):
         environments = [self.make_environment(name) for name in ("env-one", "env-two")]
         linked_paths = {str(path) for _, path in environments}
@@ -152,10 +174,21 @@ class TargetWorkerTests(unittest.TestCase):
         self.assertEqual(worker.TARGET_PATHS, [str(target)])
         self.assertEqual(scanner._discover_modules(), ["target_only_module"])
         self.assertEqual(worker._target_robot_version(), "9.9")
-        with patch("rf_explorer.scanner.scan_modules", return_value={"robot": [], "python": []}):
+        with patch("rf_explorer.scanner.scan_modules", return_value={"robot": [], "python": []}), \
+                patch.object(worker, "_operating_system", return_value="Ubuntu 24.04.4 LTS"), \
+                patch.object(worker.socket, "gethostname", return_value="scan-host"), \
+                patch.object(worker.platform, "machine", return_value="x86_64"):
             data = worker._environment()
         self.assertEqual([package["name"] for package in data["packages"]], ["robotframework"])
         self.assertEqual(data["robot_version"], "9.9")
+        self.assertEqual(data["operating_system"], "Ubuntu 24.04.4 LTS")
+        self.assertEqual(data["architecture"], "x86_64")
+        self.assertEqual(data["hostname"], "scan-host")
+
+    def test_os_label_includes_linux_distribution(self):
+        with patch.object(worker.platform, "system", return_value="Linux"), \
+                patch.object(Path, "read_text", return_value='PRETTY_NAME="Red Hat Enterprise Linux 8.10"\n'):
+            self.assertEqual(worker._operating_system(), "Red Hat Enterprise Linux 8.10")
 
     def test_robot_tasks_require_robot_in_the_target(self):
         worker.TARGET_PATHS = [str(self.root)]

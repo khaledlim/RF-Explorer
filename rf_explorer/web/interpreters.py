@@ -10,6 +10,7 @@ import sys
 import sysconfig
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -163,6 +164,7 @@ def _venv_home_candidates():
 
 
 def _local_venv_candidates(root=None):
+    configured = []
     if root is not None:
         roots = [Path(root)]
     elif os.name == "nt":
@@ -171,7 +173,6 @@ def _local_venv_candidates(root=None):
         roots = [Path.home(), Path("/opt"), Path("/workspace"), Path("/workspaces"), Path("/srv")]
 
     if root is None:
-        configured = []
         for value in os.environ.get("RF_EXPLORER_INTERPRETER_ROOTS", "").split(os.pathsep):
             if not value:
                 continue
@@ -185,9 +186,10 @@ def _local_venv_candidates(root=None):
                 continue
             _logger.warning("Interpreter search folder must be an existing absolute directory: %r", value)
         unique_roots = {}
-        for folder in configured + roots:
+        for folder in configured:
             unique_roots.setdefault(_key(folder), folder)
-        roots = list(unique_roots.values())
+        configured = list(unique_roots.values())
+        roots = [folder for folder in roots if _key(folder) not in unique_roots]
 
     excluded = {"$recycle.bin", "system volume information", "windows", "windows.old", "program files",
                 "program files (x86)", "programdata", "recovery", "config.msi", ".git", "node_modules",
@@ -196,11 +198,20 @@ def _local_venv_candidates(root=None):
     priority = {"zrbf": 0, "stacks": 1, "runtimes": 2, "envs": 3, "venvs": 3, "venv": 3,
                 ".venv": 3, "users": 4, "projects": 4}
     folders = []
+    shallow = deque((folder, 0) for folder in configured)
+    deferred = []
     pending = [(folder, 0) for folder in reversed(roots) if folder.is_dir()]
     started = time.monotonic()
     visited = 0
-    while pending and visited < 12000 and len(folders) < 100 and time.monotonic() - started < 1.5:
-        folder, depth = pending.pop()
+    while (shallow or deferred or pending) and visited < 12000 and len(folders) < 100 and time.monotonic() - started < 1.5:
+        checking_shallow = bool(shallow)
+        if checking_shallow:
+            folder, depth = shallow.popleft()
+        else:
+            if deferred:
+                pending.extend(reversed(deferred))
+                deferred.clear()
+            folder, depth = pending.pop()
         visited += 1
         try:
             if (folder / "pyvenv.cfg").is_file():
@@ -208,6 +219,10 @@ def _local_venv_candidates(root=None):
                 continue
             if (folder / "conda-meta").is_dir():
                 folders.append((folder, "conda"))
+                continue
+            if checking_shallow and depth == 1:
+                # Check sibling environments before enumerating any deeper directories.
+                deferred.append((folder, depth))
                 continue
             if depth >= 8:
                 continue
@@ -222,7 +237,10 @@ def _local_venv_candidates(root=None):
                     except OSError:
                         continue
             children.sort(key=lambda child: (priority.get(child.name.casefold(), 5), child.name.casefold()))
-            pending.extend((child, depth + 1) for child in reversed(children))
+            if checking_shallow:
+                shallow.extend((child, depth + 1) for child in children)
+            else:
+                pending.extend((child, depth + 1) for child in reversed(children))
         except OSError:
             continue
     return folders

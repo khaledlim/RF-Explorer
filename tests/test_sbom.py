@@ -2,6 +2,7 @@ import copy
 import io
 import json
 import re
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -53,9 +54,20 @@ class SbomReporterTests(unittest.TestCase):
         with self.assertRaises(ReportError):
             resolve_python(Path(tempfile.gettempdir()) / "no-such-env-sbom-reporter")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix venvs use executable symlinks")
+    def test_manual_venv_interpreter_preserves_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "venv"
+            executable = root / "bin" / "python"
+            executable.parent.mkdir(parents=True)
+            executable.symlink_to(sys.executable)
+            (root / "pyvenv.cfg").touch()
+            self.assertEqual(resolve_python(root), executable)
+            self.assertEqual(resolve_python(executable), executable)
+
     def test_environment_name_for_conda_and_venv_interpreters(self):
-        self.assertEqual(environment_name(Path(r"C:\miniconda\envs\robot75\python.exe")), "robot75")
-        self.assertEqual(environment_name(Path(r"C:\project\.venv\Scripts\python.exe")), ".venv")
+        self.assertEqual(environment_name(Path("miniconda", "envs", "robot75", "python.exe")), "robot75")
+        self.assertEqual(environment_name(Path("project", ".venv", "Scripts", "python.exe")), ".venv")
 
     def test_no_audit_and_format_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -203,6 +215,34 @@ class SbomReporterTests(unittest.TestCase):
         self.assertEqual(row["new"], [])
         self.assertEqual(row["existing"], ["consumer 1: dep<2 [2]"])
 
+    def test_impact_ignores_equivalent_metadata_and_scopes_real_ambiguity(self):
+        from rf_explorer.sbom.impact import analyze_impact
+
+        audit = {"dependencies": [
+            {"name": name, "version": "1", "latest_version": "2", "vulns": [
+                {"id": "A", "fix_versions": ["2"]}, {"id": "B", "fix_versions": ["2.0"]},
+            ]} for name in ("clean", "dep", "ambiguous")
+        ]}
+        snapshot = {"markers": {"python_full_version": "3.12.9", "extra": ""},
+                    "packages": [
+                        ["clean", "1", ["support >= 1"]],
+                        ["clean", "1.0", ["support>=1"]],
+                        ["support", "1", []],
+                        ["dep", "1", []],
+                        ["ambiguous", "1", ["dep<2"]],
+                        ["ambiguous", "2", ["dep>=1"]],
+                    ]}
+        with patch("rf_explorer.sbom.impact.run", return_value=SimpleNamespace(
+                returncode=0, stdout=json.dumps(snapshot))), \
+                patch("rf_explorer.sbom.impact._release", return_value=("", {})) as lookup:
+            rows = analyze_impact(audit, Path("python"), 10)
+        self.assertEqual([(row["name"], row["status"]) for row in rows],
+                         [("ambiguous", "environment_unknown"), ("clean", "no_conflict"),
+                          ("dep", "incomplete")])
+        self.assertEqual([row["new"] for row in rows], [[], [], []])
+        self.assertTrue(all(row["advisories"] == ["A", "B"] for row in rows))
+        self.assertEqual(lookup.call_count, 2)
+
     def test_cli_error_exit(self):
         with patch("rf_explorer.sbom.cli.generate", side_effect=ReportError("failure")), redirect_stderr(io.StringIO()):
             self.assertEqual(main(["--library", "missing"]), 2)
@@ -323,6 +363,41 @@ class SbomReporterTests(unittest.TestCase):
                 patch("rf_explorer.sbom.core.run", side_effect=subprocess_run):
             with self.assertRaisesRegex(ReportError, "Incomplete audit coverage"):
                 audit_bom(bom, 10)
+
+    def test_same_distribution_is_audited_once_per_version_and_reported(self):
+        bom = fixture()
+        bom["components"] = [
+            {"name": "attrs", "version": version, "bom-ref": ref, "purl": f"pkg:pypi/attrs@{version}"}
+            for ref, version in (("a", "22.2.0"), ("b", "25.3.0"), ("c", "25.3.0"))
+        ]
+        bom["dependencies"] = []
+        batches = []
+
+        def subprocess_run(command, timeout):
+            pins = Path(command[command.index("-r") + 1]).read_text(encoding="utf-8").splitlines()
+            batches.append(pins)
+            deps = []
+            for pin in pins:
+                name, version = pin.split("==")
+                deps.append({"name": name, "version": version,
+                             "vulns": [{"id": "CVE-TEST"}] if version == "22.2.0" else []})
+            output = Path(command[command.index("--output") + 1])
+            output.write_text(json.dumps({"dependencies": deps}), encoding="utf-8")
+            return SimpleNamespace(returncode=int(any(e["vulns"] for e in deps)), stderr="", stdout="")
+
+        with patch("rf_explorer.sbom.core.importlib.metadata.version", return_value="test"), \
+                patch("rf_explorer.sbom.core.run", side_effect=subprocess_run), \
+                patch("rf_explorer.sbom.core.fetch_osv", return_value={}), \
+                patch("rf_explorer.sbom.core.fetch_pypi_latest", return_value="25.3.0"):
+            audit = audit_bom(bom, 10)
+        self.assertEqual(batches, [["attrs==22.2.0"], ["attrs==25.3.0"]])
+        self.assertEqual([(e["version"], bool(e["vulns"])) for e in audit["dependencies"]],
+                         [("22.2.0", True), ("25.3.0", False)])
+        with tempfile.TemporaryDirectory() as tmp:
+            [report] = write_reports(bom, audit, Path(tmp), ["html"])
+            html = report.read_text(encoding="utf-8")
+        self.assertIn("Multiple installed versions: attrs (22.2.0, 25.3.0).", html)
+        self.assertIn("3/3 components evaluated", html)
 
 
 if __name__ == "__main__":

@@ -77,7 +77,13 @@
     <main id="page-environment" class="page" hidden>
       <p id="environment-status" class="environment-info" role="status">No environment scan yet.</p>
       <section id="environment-results" hidden>
-        <dl class="environment-meta"><div><dt>Python</dt><dd id="environment-python"></dd></div><div><dt>Robot Framework</dt><dd id="environment-robot"></dd></div><div class="environment-interpreter"><dt>Interpreter</dt><dd id="environment-interpreter"></dd></div></dl>
+        <dl class="environment-meta">
+          <div><dt>Hostname</dt><dd id="environment-hostname"></dd></div>
+          <div><dt>OS</dt><dd id="environment-os"></dd></div>
+          <div><dt>Python</dt><dd id="environment-python"></dd></div>
+          <div><dt>Robot Framework</dt><dd id="environment-robot"></dd></div>
+          <div class="environment-interpreter"><dt>Interpreter</dt><dd id="environment-interpreter"></dd></div>
+        </dl>
         <div id="environment-stats" class="stat-row"></div>
         <div class="inline-form"><label class="grow">Libraries / modules<input id="environment-filter" type="search" placeholder="Filter libraries and modules..."></label><label>Type<select id="environment-type"><option value="all">All</option><option value="robot">Robot Framework</option><option value="python">Python</option></select></label><span id="environment-count" class="badge" aria-live="polite">0</span></div>
         <div class="environment-table-wrap environment-library-table-wrap"><table class="environment-table"><thead><tr><th scope="col">Libraries / modules</th><th scope="col">Type</th><th scope="col">Keywords</th><th scope="col">Functions / classes</th><th scope="col"><span class="sr-only">Explore library</span></th></tr></thead><tbody id="environment-rows"></tbody></table></div>

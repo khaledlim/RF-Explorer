@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lib-explorer"
-version = "1.2.0"
+version = "1.2.1"
 description = "A web and CLI toolkit for exploring Robot Framework projects and Python environments"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -29,6 +29,12 @@ dependencies = [
     "uvicorn>=0.30",
     "Jinja2>=3.1",
     "bleach>=6.0",
+    "cyclonedx-bom>=7.5,<8",
+    "cvss>=3.2",
+    "packaging>=24",
+    "packageurl-python>=0.16",
+    "pip-audit>=2.9,<2.10; python_version < '3.10'",
+    "pip-audit>=2.10,<3; python_version >= '3.10'",
 ]
 
 keywords = ["robotframework", "documentation", "interactive", "cli", "python"]
@@ -50,14 +56,7 @@ rf-explorer = "rf_explorer.cli:cli"
 [project.optional-dependencies]
 analysis = []
 web = []
-sbom = [
-    "cyclonedx-bom>=7.5,<8",
-    "cvss>=3.2",
-    "packaging>=24",
-    "packageurl-python>=0.16",
-    "pip-audit>=2.9,<2.10; python_version < '3.10'",
-    "pip-audit>=2.10,<3; python_version >= '3.10'",
-]
+sbom = []
 
 [tool.robocop]
 include = [

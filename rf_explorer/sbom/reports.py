@@ -222,6 +222,14 @@ def write_reports(bom: dict, audit: dict | None, output_dir: Path, formats: list
         raise ValueError("Select formats from html, excel, json")
     output_dir.mkdir(parents=True, exist_ok=True)
     components = sorted(bom.get("components", []), key=lambda c: c["name"].casefold())
+    versions_by_name: dict[str, set[str]] = {}
+    for component in components:
+        if component.get("version"):
+            versions_by_name.setdefault(canonicalize_name(component["name"]), set()).add(component["version"])
+    conflicts = "; ".join(
+        f"{name} ({', '.join(sorted(versions))})"
+        for name, versions in sorted(versions_by_name.items()) if len(versions) > 1
+    )
     project = bom.get("metadata", {}).get("component", {})
     title = f'{project.get("name", "Python environment")} {project.get("version", "")}'.strip()
     names = {c["bom-ref"]: f'{c["name"]} {c.get("version", "")}'.strip() for c in components}
@@ -310,7 +318,7 @@ def write_reports(bom: dict, audit: dict | None, output_dir: Path, formats: list
                 ["Projet", title], ["Format", f'CycloneDX {bom.get("specVersion", "")}'],
                 ["Composants", len(components)], ["Relations de dépendance", len(edges)],
                 ["Audit", english_summary], ["Périmètre", english_notice],
-            ]),
+            ] + ([["Multiple installed versions", conflicts]] if conflicts else [])),
             ("Composants", inventory_headers, inventory),
             ("Dépendances", ["Composant source", "Dépendance cible", "Référence source", "Référence cible"], edges),
             ("Vulnérabilités", finding_headers, findings),
@@ -359,6 +367,9 @@ def write_reports(bom: dict, audit: dict | None, output_dir: Path, formats: list
         )
         values = {
             "TITLE": escape(title), "NOTICE": bilingual(notice, english_notice, key="inventory-notice"),
+            "VERSION_CONFLICTS": ('<p class="notice">' + bilingual(
+                f"Plusieurs versions installées : {conflicts}.", f"Multiple installed versions: {conflicts}."
+            ) + "</p>") if conflicts else "",
             "REPORT_HEADING": bilingual("Nomenclature logicielle (SBOM)", "Software Bill of Materials (SBOM)"),
             "SUMMARY": bilingual(audit_summary, english_summary, extra=extra_audit_summaries({
                 "evaluated": evaluated, "total": len(components), "affected": affected,
@@ -470,6 +481,7 @@ table.inventory th:nth-child(5),table.inventory td:nth-child(5){white-space:norm
 <div class="card"><strong>@@EDGES@@</strong> <span>relations de dépendance</span></div>
 <div class="card">CycloneDX @@SPEC@@</div></div>
 <p class="notice">@@NOTICE@@</p>
+@@VERSION_CONFLICTS@@
 <p>Source : inventaire CycloneDX. Rapport autonome, sans ressources externes.</p>
 <h2>Inventaire des composants</h2>
 <div class="filters"><label><span>Recherche</span> <input id="search" type="search" placeholder="Nom, version, licence, PURL…"></label>

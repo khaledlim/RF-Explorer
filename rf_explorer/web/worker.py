@@ -7,8 +7,11 @@ import inspect
 import io
 import json
 import os
+import platform
 import re
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -164,6 +167,25 @@ def _audit(payload, directory):
             cleanup_task_sources(directory)
 
 
+def _operating_system() -> str:
+    system = platform.system()
+    if system == "Linux":
+        for filename in ("/etc/os-release", "/usr/lib/os-release"):
+            try:
+                release = Path(filename).read_text(encoding="utf-8")
+            except FileNotFoundError:
+                continue
+            for line in release.splitlines():
+                if line.startswith("PRETTY_NAME="):
+                    name = " ".join(shlex.split(line.partition("=")[2]))
+                    if name:
+                        return name
+            break
+    if system == "Darwin":
+        return f"macOS {platform.mac_ver()[0]}".strip()
+    return f"{system} {platform.release()}".strip()
+
+
 def _environment():
     from rf_explorer.scanner import scan_modules
     scan = scan_modules(use_cache=True)
@@ -176,7 +198,8 @@ def _environment():
     robot_version = _target_robot_version() if TARGET_PATHS is not None else importlib.metadata.version("robotframework")
     return {"robot": scan["robot"], "python": scan["python"], "packages": packages,
             "interpreter": sys.executable, "python_version": sys.version.split()[0],
-            "robot_version": robot_version}
+            "robot_version": robot_version, "operating_system": _operating_system(),
+            "architecture": platform.machine(), "hostname": socket.gethostname()}
 
 
 def _robot_doc_html(text):
@@ -263,7 +286,7 @@ def _sbom(payload, directory):
         from rf_explorer.sbom.impact import analyze_impact
         from rf_explorer.sbom.reports import write_reports
     except ImportError as error:
-        raise ValueError('SBOM dependencies are missing. Run: pip install "lib-explorer[sbom]"') from error
+        raise ValueError("SBOM dependencies are missing. Run: python -m pip install lib-explorer") from error
     target = payload.get("target", "").strip() or None
     library = payload.get("library", "").strip() or None
     try:

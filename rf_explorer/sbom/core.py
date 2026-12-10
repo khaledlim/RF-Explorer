@@ -18,6 +18,8 @@ from packageurl import PackageURL
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+from ..web.interpreters import _executable, _invocation_path
+
 OSV_URL = "https://api.osv.dev/v1/vulns/"
 PYPI_URL = "https://pypi.org/pypi/"
 SEVERITY_LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE")
@@ -38,14 +40,12 @@ def run(command: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
 def resolve_python(target: str | Path | None) -> Path:
     if target is None:
         return Path(sys.executable)
-    path = Path(target).expanduser().resolve()
+    path = Path(target).expanduser()
     if path.is_dir():
-        path = next((p for p in (
-            path / "Scripts" / "python.exe", path / "bin" / "python", path / "python.exe"
-        ) if p.is_file()), path)
+        path = _executable(path) or path
     if not path.is_file():
-        raise ReportError(f"Interpreter or environment not found: {path}")
-    return path
+        raise ReportError(f"Interpreter or environment not found: {path.absolute()}")
+    return _invocation_path(path)
 
 
 def environment_name(python: Path) -> str:
@@ -87,7 +87,7 @@ def collect(target: str | Path | None, library: str | None,
     if library and pyproject:
         raise ReportError("--library and --pyproject cannot be combined")
     if importlib.util.find_spec("cyclonedx_py") is None:
-        raise ReportError('Install SBOM support: python -m pip install "lib-explorer[sbom]"')
+        raise ReportError("CycloneDX is missing. Run: python -m pip install lib-explorer")
     with tempfile.TemporaryDirectory(prefix="sbom-report-") as tmp:
         output = Path(tmp) / "sbom.json"
         command = [sys.executable, "-m", "cyclonedx_py", "environment", str(python),
@@ -119,8 +119,8 @@ def audit_bom(bom: dict, timeout: int) -> dict:
     try:
         tool_version = importlib.metadata.version("pip-audit")
     except importlib.metadata.PackageNotFoundError as error:
-        raise ReportError('Install audit support: python -m pip install "lib-explorer[sbom]"') from error
-    packages = {}
+        raise ReportError("pip-audit is missing. Run: python -m pip install lib-explorer") from error
+    versions_by_name: dict[str, set[str]] = {}
     skipped = []
     for component in bom.get("components", []):
         purl = PackageURL.from_string(component["purl"]) if component.get("purl") else None
@@ -132,11 +132,16 @@ def audit_bom(bom: dict, timeout: int) -> dict:
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
             raise ReportError(f"Invalid PyPI name: {name}")
         Version(purl.version)
-        if name in packages and packages[name] != purl.version:
-            raise ReportError(f"Conflicting versions: {name}")
-        packages[name] = purl.version
+        versions_by_name.setdefault(name, set()).add(purl.version)
+    # Each pip-audit requirements file can pin a distribution only once.
+    batches: list[dict[str, str]] = []
+    for name, versions in sorted(versions_by_name.items()):
+        for index, version in enumerate(sorted(versions)):
+            if index == len(batches):
+                batches.append({})
+            batches[index][name] = version
     entries = []
-    if packages:
+    for packages in batches:
         with tempfile.TemporaryDirectory(prefix="sbom-audit-") as tmp:
             requirements = Path(tmp) / "requirements.txt"
             output = Path(tmp) / "audit.json"
@@ -147,15 +152,18 @@ def audit_bom(bom: dict, timeout: int) -> dict:
                            "--progress-spinner", "off", "--format", "json", "--output", str(output)], timeout)
             if process.returncode not in (0, 1) or not output.is_file():
                 raise ReportError(f"Audit failed:\n{process.stderr or process.stdout}")
-            entries = json.loads(output.read_text(encoding="utf-8"))["dependencies"]
-            actual = {canonicalize_name(e["name"]): e for e in entries}
-            if set(actual) != set(packages):
+            results = json.loads(output.read_text(encoding="utf-8"))["dependencies"]
+            actual = {canonicalize_name(e["name"]): e for e in results}
+            if len(results) != len(packages) or set(actual) != set(packages):
                 raise ReportError("Incomplete audit coverage")
             for name, entry in actual.items():
-                if not entry.get("skip_reason") and entry.get("version") != packages[name]:
+                if not entry.get("version") and entry.get("skip_reason"):
+                    entry["version"] = packages[name]
+                if entry.get("version") != packages[name]:
                     raise ReportError(f"Audit version mismatch: {name}")
-            if process.returncode == 1 and not any(e.get("vulns") for e in entries):
+            if process.returncode == 1 and not any(e.get("vulns") for e in results):
                 raise ReportError(f"Audit error:\n{process.stderr}")
+            entries.extend(results)
     advisories = [vulnerability for entry in entries for vulnerability in entry.get("vulns", [])]
     enrich_severities(advisories, min(timeout, 20))
     latest = {}

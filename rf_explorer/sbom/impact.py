@@ -52,8 +52,22 @@ def _release(name: str, version: str, timeout: int) -> tuple[str, dict]:
     return "", info
 
 
+def _version_key(raw: str) -> Version | str:
+    try:
+        return Version(raw)
+    except InvalidVersion:
+        return raw
+
+
+def _requirement_key(raw: str) -> Requirement | str:
+    try:
+        return Requirement(raw)
+    except InvalidRequirement:
+        return raw
+
+
 def _issues(owner: str, requirements: list[str], versions: dict[str, str], markers: dict[str, str],
-            only: str | None = None) -> tuple[set[str], bool]:
+            ambiguous: set[str], only: str | None = None) -> tuple[set[str], bool]:
     issues = set()
     incomplete = False
     for raw in requirements:
@@ -65,7 +79,7 @@ def _issues(owner: str, requirements: list[str], versions: dict[str, str], marke
             if req.marker and not req.marker.evaluate(markers):
                 continue
             version = versions.get(name)
-            if req.url:
+            if req.url or name in ambiguous:
                 incomplete = True
             elif version is None or not req.specifier.contains(version, prereleases=True):
                 found = version if version is not None else "—"
@@ -78,11 +92,11 @@ def _issues(owner: str, requirements: list[str], versions: dict[str, str], marke
 def analyze_impact(audit: dict, python: Path, timeout: int) -> list[dict]:
     rows = []
     for entry in sorted(audit.get("dependencies", []), key=lambda entry: entry["name"].casefold()):
-        targets = {}
+        targets: dict[Version | str, tuple[str, set[str]]] = {}
         for advisory in entry.get("vulns", []):
             for target in advisory.get("fix_versions") or [""]:
-                targets.setdefault(target, set()).add(advisory["id"])
-        for target, advisories in targets.items():
+                targets.setdefault(_version_key(target), (target, set()))[1].add(advisory["id"])
+        for target, advisories in targets.values():
             rows.append(dict(name=entry["name"], installed=entry["version"], target=target,
                              latest_version=entry.get("latest_version"),
                              advisories=sorted(advisories), status="" if target else "no_fix",
@@ -100,16 +114,16 @@ def analyze_impact(audit: dict, python: Path, timeout: int) -> list[dict]:
                 row["status"] = "environment_unknown"
         return rows
 
-    installed = {}
-    ambiguous = set()
+    records: dict[str, dict[tuple[Version | str, frozenset[Requirement | str]],
+                            tuple[str, str, list[str]]]] = {}
     markers = snapshot["markers"]
     for display, version, requirements in snapshot["packages"]:
         if display and version:
             name = canonicalize_name(display)
-            record = (f"{display} {version}", version, requirements)
-            if name in installed and installed[name] != record:
-                ambiguous.add(name)
-            installed[name] = record
+            key = (_version_key(version), frozenset(map(_requirement_key, requirements)))
+            records.setdefault(name, {}).setdefault(key, (f"{display} {version}", version, requirements))
+    installed = {name: next(iter(candidates.values())) for name, candidates in records.items()}
+    ambiguous = {name for name, candidates in records.items() if len(candidates) > 1}
     versions = {name: record[1] for name, record in installed.items()}
 
     public = {canonicalize_name(entry["name"]) for entry in audit["dependencies"]
@@ -146,13 +160,20 @@ def analyze_impact(audit: dict, python: Path, timeout: int) -> list[dict]:
             return
 
         proposed = {**versions, name: target}
-        before, partial_before = _issues(row["name"], installed[name][2], versions, markers)
-        after, partial_after = _issues(row["name"], info.get("requires_dist") or [], proposed, markers)
+        before, partial_before = _issues(row["name"], installed[name][2], versions, markers, ambiguous)
+        after, partial_after = _issues(row["name"], info.get("requires_dist") or [], proposed, markers, ambiguous)
         for consumer, (label, _, requirements) in installed.items():
             if consumer == name:
                 continue
-            old, old_partial = _issues(label, requirements, versions, markers, only=name)
-            new, new_partial = _issues(label, requirements, proposed, markers, only=name)
+            old, old_partial = _issues(label, requirements, versions, markers, ambiguous, only=name)
+            new, new_partial = _issues(label, requirements, proposed, markers, ambiguous, only=name)
+            if consumer in ambiguous and any(
+                _issues(label, candidate, versions, markers, ambiguous, only=name) != (old, old_partial)
+                or _issues(label, candidate, proposed, markers, ambiguous, only=name) != (new, new_partial)
+                for _, _, candidate in records[consumer].values()
+            ):
+                partial_before = True
+                continue
             before.update(old)
             after.update(new)
             partial_before |= old_partial
@@ -163,7 +184,7 @@ def analyze_impact(audit: dict, python: Path, timeout: int) -> list[dict]:
         row["existing"] = sorted(before)
         row["status"] = (
             "conflict" if row["new"] else
-            "incomplete" if partial_before or partial_after or ambiguous else "no_conflict"
+            "incomplete" if partial_before or partial_after else "no_conflict"
         )
 
     with ThreadPoolExecutor(max_workers=8) as pool:

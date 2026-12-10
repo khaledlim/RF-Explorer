@@ -245,7 +245,7 @@ def _cli_impl():
         try:
             from rf_explorer.sbom.cli import main as sbom_main
         except ImportError:
-            console.print('[red]SBOM dependencies are missing. Run: pip install "lib-explorer[sbom]"[/red]')
+            console.print("[red]SBOM dependencies are missing. Run: python -m pip install lib-explorer[/red]")
             return
         raise SystemExit(sbom_main(args[1:]))
         
