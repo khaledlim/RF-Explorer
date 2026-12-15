@@ -79,18 +79,21 @@ def build_parser(prog=None):
     parser.add_argument(
         "--executions", "--execution",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=None,
         help="Analyze Robot Framework output.xml reports (enabled by default)",
     )
 
     parser.add_argument("--export-json")
     parser.add_argument("--export-html")
+    parser.add_argument("--export-graphs", help="Export repository and Robot file graphs without source previews")
+    parser.add_argument("--export-robocop", help="Export Robocop diagnostics as JSON; scans only Robocop if used without audit options")
     parser.add_argument("--no-robocop", action="store_true", help="Skip optional Robocop analysis in the HTML report")
     parser.add_argument("--config", "--robocop-config", dest="robocop_config", help="Robocop config file; relative paths are resolved from --path")
     parser.add_argument("--default-config", action="store_true", help="Display and edit RF Explorer's default Robocop config (independent of --path)")
     parser.add_argument("--embed-artifacts", action="store_true", help="Embed Robot log.html and report.html in the HTML report")
     parser.add_argument("--language", choices=LANGUAGES, default=DEFAULT_LANGUAGE, help="Default language of the HTML report")
     parser.add_argument("--export-excel")
+    parser.add_argument("--target", help="Python interpreter or environment folder whose packages resolve libraries and installed resources (default: this one)")
 
     return parser
 
@@ -114,7 +117,24 @@ def execute_audit(args):
 
     args.path = project_path
 
-    if not any([args.all, args.tests, args.keywords, args.technical_keywords, args.variables, args.docs, args.executions]):
+    if (args.export_robocop or args.export_graphs) and not os.path.isdir(args.path):
+        print("Error: Graph and Robocop exports require a project directory")
+        return 2
+
+    scan_requested = any([
+        args.all, args.tests, args.keywords, args.technical_keywords, args.variables, args.docs,
+        args.export_graphs, args.executions is not False,
+    ])
+    if args.export_robocop and not any([
+        args.all, args.tests, args.keywords, args.technical_keywords, args.variables, args.docs,
+        args.export_html, args.export_json, args.export_excel, args.export_graphs, args.executions,
+        args.keyword_mode in ("technical", "both"),
+    ]):
+        from rf_explorer.audit.analysis import collect_robocop, write_robocop_report
+        lint = collect_robocop(args.path, enabled=not args.no_robocop, config=args.robocop_config)
+        write_robocop_report(args.export_robocop, args.path, lint, args.robocop_config)
+        return 0
+    if not scan_requested:
         print("No scan option provided")
         return 2
 
@@ -125,7 +145,7 @@ def execute_audit(args):
 
     scanners = []
 
-    if args.tests:
+    if args.tests or args.export_graphs:
         scanners.append(RobotScanner(keyword_mode="user"))
 
     technical_requested = (
@@ -134,6 +154,8 @@ def execute_audit(args):
     )
     if technical_requested:
         scanners.append(RobotScanner(keyword_mode="technical", library_filter=args.library, collect_project=False))
+    elif args.export_graphs:
+        scanners.append(RobotScanner(keyword_mode="technical", collect_project=False, discover_catalogs=False))
 
     if args.keywords:
         scanners.append(PythonKeywordScanner())
@@ -141,7 +163,7 @@ def execute_audit(args):
     if args.docs:
         scanners.append(MarkdownScanner())
 
-    if args.executions:
+    if args.executions is not False:
         scanners.append(ExecutionScanner())
 
     if args.variables:
@@ -162,9 +184,16 @@ def execute_audit(args):
     if args.export_json:
         export_json(result, args.export_json, scanned_path=args.path)
 
-    if args.export_html:
-        from rf_explorer.audit.analysis import collect_robocop
+    if args.export_graphs:
+        from rf_explorer.audit.exporters.graphs import export_graphs
+        export_graphs(result, args.export_graphs, args.path)
+
+    if args.export_html or args.export_robocop:
+        from rf_explorer.audit.analysis import collect_robocop, write_robocop_report
         robocop = collect_robocop(args.path, enabled=not args.no_robocop, config=args.robocop_config)
+        if args.export_robocop:
+            write_robocop_report(args.export_robocop, args.path, robocop, args.robocop_config)
+    if args.export_html:
         export_html(
             result,
             args.export_html,
@@ -181,8 +210,20 @@ def execute_audit(args):
 
 
 def run_cli(argv=None, prog=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser(prog=prog)
     args = parser.parse_args(argv)
+    if args.target:
+        from rf_explorer.target_env import other_interpreter, run_in, without_target
+        try:
+            python = other_interpreter(args.target)
+        except ValueError as error:
+            print(f"Error: {error}")
+            return 2
+        if python is not None:
+            return run_in(python, "rf_explorer.audit.cli", without_target(argv)).returncode
+    from rf_explorer.target_env import adopt_target_packages
+    adopt_target_packages(os.getcwd())
     return execute_audit(args)
 
 def main():

@@ -11,6 +11,8 @@ from pathlib import Path
 from urllib.parse import quote
 from html import escape
 
+from rf_explorer.report_theme import THEME_BUTTON, THEME_SCRIPT, THEME_STYLE
+
 from .i18n import DEFAULT_LANGUAGE, LANGUAGES, TRANSLATIONS
 from ..analysis import build_analysis, collect_robocop
 
@@ -696,21 +698,35 @@ def _repo_import_path(value, base_dir, root):
     return None
 
 
-def _installed_resource_distribution(value):
+def _installed_resource(value):
+    """(distribution name, file) of a Resource import such as ``Package/Keywords.resource`` shipped by an installed package."""
     parts = [part for part in str(value or "").replace("\\", "/").split("/") if part and part != "."]
     if len(parts) < 2 or "${" in str(value):
         return None
-    try:
-        distribution = importlib.metadata.distribution(parts[0])
-    except importlib.metadata.PackageNotFoundError:
-        return None
+    # In a delegated run only the target environment's packages count, as RobotCode sees them.
+    from rf_explorer import scanner
+    if scanner.MODULE_PATHS is None:
+        try:
+            distribution = importlib.metadata.distribution(parts[0])
+        except importlib.metadata.PackageNotFoundError:
+            return None
+    else:
+        distribution = next(iter(importlib.metadata.distributions(name=parts[0], path=scanner.MODULE_PATHS)), None)
+        if distribution is None:
+            return None
     wanted = [part.casefold() for part in parts[1:]]
     for packaged_file in distribution.files or ():
         file_parts = [part.casefold() for part in str(packaged_file).replace("\\", "/").split("/")]
         if len(file_parts) >= len(wanted) and file_parts[-len(wanted):] == wanted:
-            if Path(distribution.locate_file(packaged_file)).is_file():
-                return distribution.metadata.get("Name", parts[0])
+            located = Path(distribution.locate_file(packaged_file))
+            if located.is_file():
+                return distribution.metadata.get("Name", parts[0]), str(located)
     return None
+
+
+def _installed_resource_distribution(value):
+    found = _installed_resource(value)
+    return found[0] if found else None
 
 
 def _robot_dependencies(content, file_path, root):
@@ -966,7 +982,7 @@ def _architecture(root, dependencies, result):
     }
 
 
-def _repository_data(scanned_path, output_path, result, keyword_calls, test_calls):
+def _repository_data(scanned_path, output_path, result, keyword_calls, test_calls, *, graphs_only=False):
     root = os.path.abspath(scanned_path if os.path.isdir(scanned_path) else os.path.dirname(scanned_path))
     output_key = _normalized_path(output_path)
     suite_tests = {}
@@ -1011,6 +1027,8 @@ def _repository_data(scanned_path, output_path, result, keyword_calls, test_call
             if file_key == output_key:
                 continue
             extension = os.path.splitext(name)[1].lower()
+            if graphs_only and extension not in (".robot", ".resource"):
+                continue
             try:
                 size = os.path.getsize(full_path)
             except OSError:
@@ -1174,6 +1192,7 @@ _REPO_STYLE = """
     .repo-layout { display:grid; grid-template-columns:minmax(240px, 320px) minmax(0, 1fr); gap:16px; height:calc(100vh - 170px); min-height:520px; }
     .repo-sidebar, .repo-viewer { display:flex; flex-direction:column; min-height:0; background:white; border:1px solid #edf0f5; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,.06); }
     .repo-root { padding:14px 16px 8px; font-weight:800; color:#1f2937; }
+    #repo-vscode[hidden] { display:none; }
     .repo-filter { margin:0 12px 10px; padding:8px 10px; border:1px solid #dbe2ea; border-radius:8px; font-size:13px; outline:none; }
     .repo-filter:focus { border-color:#3b82f6; }
     .repo-tree { flex:1; overflow:auto; padding:0 8px 12px; font-size:13px; }
@@ -2627,7 +2646,23 @@ def _repository_panel(repo_data):
     <div id="tab-repo" class="tab-panel" hidden>
     <div class="repo-layout">
     <aside class="repo-sidebar">
-    <div class="repo-root">{escape(repo_data['root'])}</div>
+    <div class="repo-root" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span>{escape(repo_data['root'])}</span>
+        <button type="button" class="theme-toggle" id="repo-vscode" hidden
+                title="Open project in VS Code" aria-label="Open project in VS Code">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m17 3 4 2v14l-4 2-9-8-4 4-2-2 5-4-5-4 2-2 4 4 9-6Zm0 4-6 5 6 5Z"/></svg>
+        </button>
+    </div>
+    <script>
+    (() => {{
+        if (window.parent === window) return;
+        const button = document.getElementById('repo-vscode');
+        window.addEventListener('message', event => {{
+            if (event.source === window.parent && event.data?.type === 'rf-vscode-available') button.hidden = false;
+        }});
+        button.addEventListener('click', () => window.parent.postMessage({{type:'rf-vscode-open'}}, '*'));
+    }})();
+    </script>
     <button type="button" id="repo-arch-button" class="repo-arch-button" onclick="pushRepoHistory(); openArchitecture()">&#9671; {_t('repo_architecture')}</button>
     <input class="repo-filter" type="search" placeholder="{filter_placeholder}" data-i18n-placeholder="repo_filter" oninput="filterRepoTree(this.value)">
     <div id="repo-tree" class="repo-tree"></div>
@@ -3431,6 +3466,7 @@ def export_html(result, path, scanned_path=None, language=DEFAULT_LANGUAGE, embe
     </style>
     {script}
     {_REPO_STYLE}
+    {THEME_STYLE}
     </head>
 
     <body>
@@ -3439,10 +3475,12 @@ def export_html(result, path, scanned_path=None, language=DEFAULT_LANGUAGE, embe
         <h1>{_t('title')}</h1>
         <div class="project-name" style="font-size:48px;font-weight:800;letter-spacing:1.5px;line-height:1.1;">{folder_name}</div>
         <div class="lang-selector">
+            {THEME_BUTTON}
             <button class="lang-button" type="button" onclick="toggleLanguageMenu(event)" title="Language" data-i18n-title="language">&#127760;</button>
             <div id="lang-menu" class="lang-menu">{language_options}</div>
         </div>
     </div>
+    {THEME_SCRIPT}
 
     <div class="report-tabs" role="tablist">
     <button type="button" class="report-tab active" data-tab="audit" onclick="showReportTab('audit')">{_t('tab_audit')}</button>

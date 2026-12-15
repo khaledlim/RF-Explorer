@@ -58,6 +58,7 @@ def print_help():
         "  rf-explorer robot <[bold magenta]library[/bold magenta]> [regex | --all]\n"
         "  rf-explorer audit [audit-options]\n"
         "  rf-explorer sbom [--venv <path>] [--library <name>] [--audit] [--format html excel json]\n"
+        "  rf-explorer inspect <environment|library|search|sbom> --output <file.json>   JSON for editor integrations\n"
        
     )
 
@@ -237,6 +238,13 @@ def _cli_impl():
     if args[0] == "audit":
         from rf_explorer.audit.cli import run_cli
         raise SystemExit(run_cli(args[1:], prog="rf-explorer audit"))
+
+    # =============================================================================
+    # INSPECT MODE (JSON output for editor integrations)
+    # =============================================================================
+    if args[0] == "inspect":
+        from rf_explorer.inspect_cli import run_cli
+        raise SystemExit(run_cli(args[1:], prog="rf-explorer inspect"))
 
     # =============================================================================
     # SBOM MODE

@@ -45,6 +45,30 @@ class SbomReporterTests(unittest.TestCase):
         self.assertEqual(result["metadata"]["component"]["name"], "my-app")
         self.assertNotIn("metadata", bom)
 
+    def test_library_can_be_named_by_what_it_imports(self):
+        bom = fixture()
+        with patch("rf_explorer.sbom.core.library_providers", return_value=["My-App"]) as providers:
+            result = select_library(bom, "MyAppLibrary", Path(sys.executable))
+        providers.assert_called_once()
+        self.assertEqual(result["metadata"]["component"]["name"], "my-app")
+        with patch("rf_explorer.sbom.core.library_providers", return_value=["my-app", "dep"]):
+            with self.assertRaisesRegex(ReportError, "several distributions"):
+                select_library(fixture(), "Shared", Path(sys.executable))
+        with patch("rf_explorer.sbom.core.library_providers", return_value=[]):
+            with self.assertRaisesRegex(ReportError, "Use the package name"):
+                select_library(fixture(), "Nothing", Path(sys.executable))
+        standard = fixture()
+        standard["components"].append({"bom-ref": "rf", "name": "robotframework", "version": "7", "type": "library"})
+        standard["dependencies"].append({"ref": "rf", "dependsOn": []})
+        with patch("rf_explorer.sbom.core.library_providers", return_value=[]):
+            self.assertEqual(select_library(standard, "DateTime", Path(sys.executable))["metadata"]["component"]["name"],
+                             "robotframework")
+
+    def test_import_names_resolve_to_installed_distributions(self):
+        from rf_explorer.sbom.core import library_providers
+        self.assertIn("robotframework", [name.casefold() for name in library_providers(Path(sys.executable), "robot")])
+        self.assertEqual(library_providers(Path(sys.executable), "definitely_not_installed_library_xyz"), [])
+
     def test_missing_library_and_dependency_fail(self):
         with self.assertRaises(ReportError):
             select_library(fixture(), "missing")

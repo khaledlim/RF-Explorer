@@ -64,39 +64,141 @@ rf-explorer stop
 Open the local URL printed by the command (normally `http://127.0.0.1:8765`).
 Stop the server with Ctrl+C or `rf-explorer stop` from another terminal.
 
+Use the moon/sun button in the top-right corner to switch between dark and
+light mode. The app opens in dark mode by default; your choice is remembered
+by the browser. New audit and SBOM HTML reports have their own
+toggle beside the language menu. Embedded reports initially follow the app;
+standalone reports open in light mode. JSON and Excel exports are unchanged.
+
+### VS Code extension
+
+RF Explorer has a companion extension for desktop VS Code (Windows, macOS and Linux).
+It audits the folder you have open and shows the results inside VS Code. It needs
+`lib-explorer` installed in a Python environment (`pip install lib-explorer`).
+
+#### Install from VS Code
+
+Open the Extensions view (**Ctrl+Shift+X**), search for **RF Explorer** and click
+**Install**.
+
+#### Install from a terminal
+
+```bash
+code --install-extension khaled-limam.rf-explorer
+```
+
+#### Install manually from a VSIX
+
+Use this method when the Marketplace is not reachable. Build the VSIX from the
+`vscode-extension` directory:
+
+```bash
+npx --yes @vscode/vsce package
+```
+
+Then, in VS Code, choose **Extensions → … → Install from VSIX…** and select
+`rf-explorer-<version>.vsix`. You can also run
+`code --install-extension rf-explorer-<version>.vsix`.
+
+#### Get started
+
+Open a Robot Framework folder in VS Code, press **Ctrl+Shift+P** and run:
+
+| Command | What it does |
+| --- | --- |
+| **RF Explorer: Audit Workspace** | Scans the open folder and opens the **Inventory** |
+| **RF Explorer: Repository Architecture** | Opens the dependency graph of the whole project |
+| **Show RF Explorer Graph** | Graph of one file (also in the Explorer right-click menu on `.robot` and `.resource` files) |
+| **RF Explorer: Robocop Config** | Opens the Robocop configuration in use |
+| **RF Explorer: Import Robocop Diagnostics** | Imports a `robocop.json` from an audit |
+
+You can also start from the web app: run a local folder audit, click the VS Code icon
+in **Repository**, allow the browser to open VS Code and confirm the import. The web
+button uses the `vscode://` protocol registered by desktop VS Code. If the browser
+cannot open VS Code, use **RF Explorer: Import Robocop Diagnostics** and select the
+`robocop.json` in the audit's job folder. The button is not available for older
+reports, remote web sessions or audits of temporary Git clones.
+
+#### What you get
+
+- **Inventory**: libraries, resources, suites and tests, user keywords, standard and
+  third-party keywords, variables and tags, with the keyword calls under each test and
+  keyword. Point at **Imported ×N** to see who imports a file. A resource shipped by an
+  installed Python package (for example `company-keywords`) is shown as a library with a
+  **Package** badge. **Execution** lists the Robot Framework runs found in the project
+  and previews their `log.html` and `report.html` inside VS Code.
+- **Graph**: repository architecture or one file's dependencies. Click a node to
+  highlight what it depends on and what depends on it, double-click (or press Enter)
+  to open it. Resources that no file imports are tagged **Orphan**, files in an import
+  cycle **Cycle**.
+- **Robocop findings**: results are shown in the panel and in **Problems**, and refresh
+  each time you save a `.robot` or `.resource` file. **Format** (`robocop format`) and
+  **Auto-fix** (`robocop check --fix`, safe fixes only) modify files on disk, so they
+  ask for confirmation and refuse to run with unsaved Robot files. Review the changes
+  in Source Control. Saving a Robocop configuration file re-checks the findings.
+- **Environment**, **Libraries**, **Keyword search** and **SBOM**: run
+  `rf-explorer inspect` in the Python environment chosen with the **Python
+  interpreter** selector (virtual environments and conda environments found on the
+  machine, the open workspace folders and the `rfExplorer.interpreterFolders` setting
+  are listed; **Enter interpreter path…** accepts any environment folder or `python`
+  executable). They show installed packages and their details, library documentation,
+  keyword search across the workspace and installed libraries, and a CycloneDX SBOM
+  with an optional vulnerability audit (package names and versions are sent to PyPI
+  advisory services by `pip-audit`). The SBOM can be limited to one library, by import
+  name (`SeleniumLibrary`) or package name (`robotframework-seleniumlibrary`).
+  The first environment scan can take about a minute.
+- **Light and dark themes**: the moon/sun button at the top right switches between
+  them and the choice is remembered.
+
+#### Good to know
+
+- Selecting a name opens it in the editor at its definition. Library imports and
+  keywords use VS Code's **Go to Definition**, so the RobotCode extension (with the
+  right Python interpreter) opens the library source, even outside the workspace.
+- Changing the Python interpreter scans the workspace again; switching between
+  **Repository** and **File Graph** reuses the last scan. Use the refresh button to
+  scan again.
+- The Robocop configuration used is the audit's explicit file, otherwise the project's
+  `robocop.toml` (or `pyproject.toml` with `[tool.robocop]`), otherwise your personal
+  RF Explorer file, which **RF Explorer: Robocop Config** offers to create from the
+  bundled template.
+- Scanning requires a trusted local workspace and an RF Explorer installation
+  supporting `audit --export-graphs`, `audit --export-robocop` and `inspect`. If
+  needed, set **RF Explorer: Executable** to the full path of the executable.
+- Progress appears in the status bar (Format and Auto-fix use a notification), and a
+  finished SBOM is announced with an **Open report** button.
+
 ### Screenshots
 
-**Run an audit**
+**Inventory** (VS Code extension)
 
-![RF Explorer interface for configuring and starting an audit](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/01-lancer-un-audit.png)
+![Inventory of libraries, resources, tests and keywords in VS Code](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/vscode-1-inventory.png)
 
-**Audit report**
+**Repository architecture**, with unused resources tagged **Orphan**
 
-![Standalone Robot Framework audit report showing the demo-rbw project overview](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/02-rapport-audit.png)
+![Dependency graph of a Robot Framework project with orphan resources](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/vscode-2-architecture.png)
 
 **Robocop findings**
 
-![Robocop findings filtered by rule in the audit report](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/07-analyse-robocop.png)
-
-**Test graph**
-
-![Graph of Robot Framework tests](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/03-graphe-des-tests.png)
+![Robocop findings with Format and Auto-fix](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/vscode-3-robocop.png)
 
 **Python environment**
 
-![Environment page showing Python interpreter and package information](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/04-environnement.png)
+![Python interpreter, operating system and installed packages](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/vscode-4-environment.png)
 
-![Robot Framework package details in the Environment page](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/06-details-package-robotframework.png)
+**Library documentation**
 
-**Keyword documentation**
-
-![Documentation for Robot Framework keywords](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/05-documentation-mots-cles.png)
+![Documentation and keywords of the Collections library](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/vscode-5-libraries.png)
 
 **Keyword search**
 
-![Keyword search results for JSON](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/08-recherche-keywords.png)
+![Keyword search results across installed libraries](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/vscode-6-keyword-search.png)
 
-**SBOM and vulnerability report**
+**SBOM and vulnerabilities**
+
+![SBOM summary with components, relationships and advisories](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/vscode-7-sbom.png)
+
+**SBOM report** (web application)
 
 ![Standalone SBOM report with component and dependency totals and the first rows of the component inventory](https://raw.githubusercontent.com/khaledlim/RF-Explorer/main/img/09-sbom-vulnerabilites.png)
 

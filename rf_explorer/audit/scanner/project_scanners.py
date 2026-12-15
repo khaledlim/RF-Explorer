@@ -573,10 +573,13 @@ def _register_library_catalog(result, library):
     if libdoc is None:
         return
     keywords = libdoc.keywords
+    result.library_locations[library_key] = (getattr(libdoc, "source", None), getattr(libdoc, "lineno", None))
     for keyword in keywords:
         name = getattr(keyword, "name", keyword)
         result.keyword_catalog.setdefault(_kw_lookup(name), []).append((library, name))
         _record_keyword_source(result, library, name, getattr(keyword, "source", None))
+        result.keyword_locations[f"{library_key}::{_kw_lookup(name)}"] = (
+            getattr(keyword, "source", None), getattr(keyword, "lineno", None))
 
 
 def _record_keyword_source(result, library, name, source):
@@ -739,12 +742,14 @@ def _upsert_technical_item(result, label, library, values, groups):
 
 
 class RobotScanner:
-    def __init__(self, keyword_mode="user", library_filter=None, collect_project=True):
+    def __init__(self, keyword_mode="user", library_filter=None, collect_project=True, discover_catalogs=True):
         if keyword_mode not in ("user", "technical", "both"):
             raise ValueError("keyword_mode must be user, technical or both")
         self.keyword_mode = keyword_mode
         self.library_filter = _keyword_key(library_filter) if library_filter else None
         self.collect_project = collect_project
+        # Discovery loads every installed library to resolve unknown calls, which is slow.
+        self.discover_catalogs = discover_catalogs
 
     def _technical_keywords(self, library):
         if LibraryDocBuilder is None:
@@ -892,10 +897,13 @@ class RobotScanner:
                 if not _matches_library_filter(name, self.library_filter):
                     continue
                 _register_library_catalog(result, name)
-            source_usages = technical_usages if not self.collect_project else [item for item in result.files
-                if item.get("type") == "keyword_usage"
-                and item.get("resolved_type") == "technical"]
-            _discover_available_catalogs(result, source_usages)
+            if self.discover_catalogs:
+                source_usages = technical_usages if not self.collect_project else [item for item in result.files
+                    if item.get("type") == "keyword_usage"
+                    and item.get("resolved_type") == "technical"]
+                _discover_available_catalogs(result, source_usages)
+            else:
+                source_usages = [item for item in project_keyword_usages if item.get("resolved_type") == "technical"]
             _append_used_technical_keywords(
                 result,
                 source_usages,

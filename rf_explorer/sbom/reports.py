@@ -14,6 +14,8 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from rf_explorer.report_theme import THEME_BUTTON, THEME_SCRIPT, THEME_STYLE
+
 from .i18n import DEFAULT_LANGUAGE, ENGLISH, LANGUAGES, attributes, bilingual, extra_audit_summaries
 
 
@@ -470,13 +472,14 @@ table.inventory th:nth-child(5),table.inventory td:nth-child(5){white-space:norm
 [hidden]{display:none!important}
 @media screen and (max-width:540px){body{margin:16px}}
 @media print{.filters{display:none}body{margin:0;background:white}th{color:black;background:#eee}}
-</style></head><body><main>
+</style>""" + THEME_STYLE + """</head><body><main>
 <header class="report-header"><h1>@@REPORT_HEADING@@</h1>
 <div class="lang-selector">
+""" + THEME_BUTTON + """
 <button class="lang-button" id="language" type="button" title="Language" @@LANGUAGE_LABEL@@ aria-label="Language" aria-expanded="false" aria-controls="lang-menu">&#127760;</button>
 <div id="lang-menu" class="lang-menu">
 @@LANGUAGES@@
-</div></div></header><h2>@@TITLE@@</h2>
+</div></div></header>""" + THEME_SCRIPT + """<h2>@@TITLE@@</h2>
 <div class="cards"><div class="card"><strong>@@COUNT@@</strong> <span>composants</span></div>
 <div class="card"><strong>@@EDGES@@</strong> <span>relations de dépendance</span></div>
 <div class="card">CycloneDX @@SPEC@@</div></div>

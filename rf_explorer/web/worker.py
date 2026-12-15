@@ -26,9 +26,11 @@ TARGET_PATHS = None
 def use_target_environment(directory, support):
     """Keep the target's packages first and borrow RF Explorer dependencies from the server."""
     global TARGET_PATHS
-    excluded = {os.path.normcase(os.path.realpath(path)) for path in (str(directory), str(Path(__file__).resolve().parents[2]))}
+    borrowed = [path for path in support.split(os.pathsep) if path]
+    excluded = {os.path.normcase(os.path.realpath(path))
+                for path in (str(directory), str(Path(__file__).resolve().parents[2]), *borrowed)}
     TARGET_PATHS = [path for path in sys.path if path and os.path.normcase(os.path.realpath(path)) not in excluded]
-    sys.path.extend(path for path in support.split(os.pathsep) if path and path not in sys.path)
+    sys.path.extend(path for path in borrowed if path not in sys.path)
     from rf_explorer import scanner
     scanner.MODULE_PATHS = TARGET_PATHS
 
@@ -82,7 +84,7 @@ def _git_auth_environment(payload):
 
 
 def _audit(payload, directory):
-    from rf_explorer.audit.analysis import collect_robocop
+    from rf_explorer.audit.analysis import collect_robocop, write_robocop_report
     from rf_explorer.audit.core import AuditResult, Collector
     from rf_explorer.audit.exporters import export_html, export_json
     from rf_explorer.audit.scanner import ExecutionScanner, MarkdownScanner, PythonKeywordScanner, RobotScanner, VariableScanner
@@ -157,9 +159,15 @@ def _audit(payload, directory):
                     language=payload.get("language", "en"), embed_artifacts=payload.get("embed_artifacts", False),
                     analysis=lint, robot_preview_url="/robot-preview")
         export_json(result, str(directory / "audit.json"), scanned_path=str(project))
+        vscode_diagnostics = None
+        if payload.get("source") != "git":
+            diagnostics = (directory / "robocop.json").resolve()
+            write_robocop_report(diagnostics, project, lint, config)
+            vscode_diagnostics = str(diagnostics)
         _log("Audit completed")
         return {"summary": result.summary, "libraries": len(result.libraries), "resources": len(result.resources),
                 "robocop_status": lint["status"], "robocop_message": lint.get("message", ""),
+                "vscode_diagnostics": vscode_diagnostics,
                 "findings": len(lint.get("findings", [])), "project": payload.get("url") if payload.get("source") == "git" else str(project),
                 "artifacts": ["report.html", "audit.json", "robocop.log", "worker.log"]}
     finally:
@@ -196,7 +204,12 @@ def _environment():
         key=lambda item: item["name"].casefold(),
     )
     robot_version = _target_robot_version() if TARGET_PATHS is not None else importlib.metadata.version("robotframework")
-    return {"robot": scan["robot"], "python": scan["python"], "packages": packages,
+    try:
+        from robot.libraries import STDLIBS
+        standard_libraries = sorted(STDLIBS)
+    except ImportError:
+        standard_libraries = []
+    return {"robot": scan["robot"], "python": scan["python"], "packages": packages, "standard_libraries": standard_libraries,
             "interpreter": sys.executable, "python_version": sys.version.split()[0],
             "robot_version": robot_version, "operating_system": _operating_system(),
             "architecture": platform.machine(), "hostname": socket.gethostname()}
@@ -252,21 +265,31 @@ def _library(payload, directory=None):
         artifact = "library-libdoc.html"
         (Path(directory) / artifact).write_text(output.getvalue(), encoding="utf-8")
     filename = re.sub(r"[^A-Za-z0-9._-]+", "_", resolved.split("::", 1)[0]).strip("._") or "library"
+    locations = {item.name: (getattr(item, "source", None), getattr(item, "lineno", None)) for item in doc.keywords}
+
+    def location(source, line):
+        return {"source": str(source), "line": line} if source and os.path.isfile(str(source)) else {}
+
     return {"name": resolved, "doc": library_doc, "doc_html": _robot_doc_html(library_doc), "version": version, "scope": scope,
             "libdoc_artifact": artifact,
             "libdoc_filename": filename + ".html",
+            **location(getattr(doc, "source", None), getattr(doc, "lineno", None)),
             "entries": [{"name": item["name"], "args": [str(arg) for arg in item["args"]], "doc": item.get("doc", ""),
-                         "doc_html": _robot_doc_html(item.get("doc", ""))} for item in values]}
+                         "doc_html": _robot_doc_html(item.get("doc", "")),
+                         **location(*locations.get(item["name"], (None, None)))} for item in values]}
 
 
 def _search(payload):
     from rf_explorer.core import _load_robot_keywords_with_cache
     from rf_explorer.scanner import scan_modules
+    from robot.libraries import STDLIBS
     _require_target_robot()
     pattern = re.compile(payload["pattern"], re.IGNORECASE)
     matches = []
     skipped = []
-    for name, count in scan_modules()["robot"]:
+    # Standard libraries ship with Robot Framework, so the package scan does not list them.
+    names = sorted({name for name, _ in scan_modules()["robot"]} | set(STDLIBS), key=str.casefold)
+    for name in names:
         try:
             values = _load_robot_keywords_with_cache(name, suppress_errors=True) or []
         except Exception:

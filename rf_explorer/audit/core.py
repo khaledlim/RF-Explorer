@@ -28,6 +28,8 @@ class AuditResult:
         self.keyword_catalog = {}
         self.library_catalog_loaded = set()
         self.keyword_sources = {}
+        self.keyword_locations = {}
+        self.library_locations = {}
         self.resource_imports = {}
         self.technical_scanned = False
         self.imported_catalogs = set()

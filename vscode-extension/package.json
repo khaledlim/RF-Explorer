@@ -1,0 +1,57 @@
+{
+  "name": "rf-explorer",
+  "displayName": "RF Explorer",
+  "description": "Explore Robot Framework dependencies and audit your workspace",
+  "icon": "icon.png",
+  "publisher": "khaled-limam",
+  "version": "0.15.0",
+  "license": "MIT",
+  "engines": { "vscode": "^1.85.0" },
+  "extensionKind": ["ui"],
+  "categories": ["Testing", "Linters", "Visualization"],
+  "keywords": ["robot framework", "robotframework", "robocop", "rf", "audit", "dependencies", "sbom"],
+  "galleryBanner": { "color": "#176c54", "theme": "dark" },
+  "files": ["extension.js", "audit-view.js", "artifact-page.js", "inventory-view.js", "tools-view.js", "webview-dom.js", "inspector.js", "icon.png", "README.md", "LICENSE", "LICENSE-LUCIDE.txt"],
+  "repository": { "type": "git", "url": "https://github.com/khaledlim/RF-Explorer.git" },
+  "activationEvents": ["onUri", "onStartupFinished"],
+  "main": "./extension.js",
+  "scripts": { "test": "node --test" },
+  "contributes": {
+    "commands": [{
+      "command": "rfExplorer.auditWorkspace",
+      "title": "RF Explorer: Audit Workspace"
+    }, {
+      "command": "rfExplorer.repositoryGraph",
+      "title": "RF Explorer: Repository Architecture"
+    }, {
+      "command": "rfExplorer.fileGraph",
+      "title": "Show RF Explorer Graph"
+    }, {
+      "command": "rfExplorer.robocopConfig",
+      "title": "RF Explorer: Robocop Config"
+    }, {
+      "command": "rfExplorer.importRobocop",
+      "title": "RF Explorer: Import Robocop Diagnostics"
+    }],
+    "menus": {
+      "explorer/context": [{
+        "command": "rfExplorer.fileGraph",
+        "when": "resourceScheme == file && !explorerResourceIsFolder && resourceExtname =~ /^\\.(robot|resource)$/i",
+        "group": "navigation@40"
+      }]
+    },
+    "configuration": {
+      "title": "RF Explorer",
+      "properties": {
+        "rfExplorer.executable": {
+          "type": "string", "default": "rf-explorer", "scope": "machine",
+          "description": "RF Explorer executable on this machine (command on PATH or absolute path)."
+        },
+        "rfExplorer.interpreterFolders": {
+          "type": "array", "items": { "type": "string" }, "default": [], "scope": "machine",
+          "description": "Absolute folders searched for virtual environments, in addition to the open workspace folders and the usual locations (conda, pyenv, virtualenvs, system drive)."
+        }
+      }
+    }
+  }
+}

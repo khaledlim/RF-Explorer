@@ -1,6 +1,55 @@
 'use strict';
 const token = document.querySelector('meta[name="rf-token"]').content;
 const byId = id => document.getElementById(id);
+const themeToggle = byId('theme-toggle');
+const reportFrames = [byId('report-frame'),byId('sbom-frame')];
+let themePreference = localStorage.getItem('rf-theme');
+function sendReportTheme(target){
+	target?.postMessage({type:'rf-report-theme',theme:document.documentElement.dataset.theme}, '*');
+}
+function applyTheme(){
+	const dark = themePreference !== 'light';
+	document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+	themeToggle.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
+	themeToggle.setAttribute('aria-label',themeToggle.title);
+	for(const frame of reportFrames)sendReportTheme(frame.contentWindow);
+}
+themeToggle.addEventListener('click',()=>{
+	themePreference = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+	localStorage.setItem('rf-theme',themePreference);
+	applyTheme();
+});
+window.addEventListener('message',event=>{
+	if(event.data?.type === 'rf-report-theme-ready' && reportFrames.some(frame=>frame.contentWindow === event.source)){
+		sendReportTheme(event.source);
+	}
+});
+const auditFrame = byId('report-frame');
+function canOpenVSCode(){
+	return ['localhost','127.0.0.1','[::1]'].includes(location.hostname)
+		&& state.audit?.status === 'completed' && state.audit.data?.vscode_diagnostics;
+}
+const openVSCode = byId('open-vscode');
+function updateVSCodeLink(){
+	openVSCode.hidden = !canOpenVSCode();
+	if(openVSCode.hidden){
+		openVSCode.removeAttribute('href');
+	}else{
+		const query = new URLSearchParams({report:state.audit.data.vscode_diagnostics});
+		openVSCode.href = `vscode://khaled-limam.rf-explorer/import?${query}`;
+	}
+}
+openVSCode.addEventListener('click',()=>{
+	notice('Approve opening VS Code in your browser. If nothing opens, install VS Code and the RF Explorer Diagnostics extension, then check the vscode:// protocol association.');
+});
+auditFrame.addEventListener('load',()=>{
+	if(canOpenVSCode())auditFrame.contentWindow.postMessage({type:'rf-vscode-available'}, '*');
+});
+window.addEventListener('message',event=>{
+	if(event.source !== auditFrame.contentWindow || event.data?.type !== 'rf-vscode-open' || !canOpenVSCode())return;
+	openVSCode.click();
+});
+applyTheme();
 const state = {audit:null, output:'report', library:null, search:[], environment:null, environmentLoading:false, environmentUpdated:0, environmentPackageRequest:0, directory:null, directoryRequest:0, directoryTarget:'project-path', sbom:null, sbomOutput:'report', interpreter:localStorage.getItem('rf-interpreter')||'', interpreters:[], page:'audits', configText:'', latest:{}, waiting:new Set(), timer:null};
 function icons(){if(window.lucide) lucide.createIcons();}
 function notice(message,error=false){const node=byId('notice');node.hidden=!message;node.textContent=message;node.classList.toggle('error',error);}
@@ -30,7 +79,7 @@ function changePage(name){state.page=name;updateWaitCursor();byId('interpreter-p
 document.querySelectorAll('[data-page]').forEach(button=>button.addEventListener('click',()=>changePage(button.dataset.page)));
 document.querySelectorAll('input[name=source]').forEach(input=>input.addEventListener('change',()=>{byId('local-source').hidden=input.value!=='local';byId('git-source').hidden=input.value!=='git';}));
 function artifact(identity,name,download=false){return `/artifacts/${identity}/${name}${download?'?download=true':''}`;}
-function resetArtifactLinks(){for(const id of ['open-report','download-report','download-log','download-json'])byId(id).hidden=true;}
+function resetArtifactLinks(){for(const id of ['open-report','download-report','download-log','download-json'])byId(id).hidden=true;updateVSCodeLink();}
 function setStats(data){const node=byId('audit-stats');node.replaceChildren();node.hidden=!data;if(!data)return;for(const [label,value] of [['Tests',data.summary.tests||0],['Resources',data.resources||0],['Keywords',data.summary.keywords||0],['Robocop findings',data.findings||0]]){const stat=document.createElement('div');stat.className='stat';const number=document.createElement('strong');number.textContent=value;const caption=document.createElement('span');caption.textContent=label;stat.append(number,caption);node.append(stat);}}
 function showAudit(task){state.audit=task;byId('audit-name').textContent=task.label;const badge=byId('audit-status');badge.textContent=task.status;badge.className='badge '+task.status;byId('cancel-audit').hidden=!['queued','running'].includes(task.status);const ready=task.status==='completed';byId('audit-empty').hidden=ready;byId('report-frame').hidden=!ready;byId('audit-message').textContent=task.error||({queued:'Queued for execution.',running:'Audit in progress. The report will appear here when it is ready.',cancelled:'This audit was cancelled.'}[task.status]||'');setStats(ready?task.data:null);resetArtifactLinks();if(ready){const url=artifact(task.id,'report.html');if(byId('report-frame').dataset.job!==task.id){byId('report-frame').src=url;byId('report-frame').dataset.job=task.id;}for(const [id,name,download] of [['open-report','report.html',false],['download-report','report.html',true],['download-log','robocop.log',true],['download-json','audit.json',true]]){byId(id).href=artifact(task.id,name,download);byId(id).hidden=false;}if(task.data.robocop_status!=='complete'&&task.data.robocop_status!=='disabled')notice(task.data.robocop_message||'Robocop is unavailable; the repository report is still available.',true);}if(state.output!=='report')refreshLog();}
 async function refreshLog(){if(!state.audit)return;try{const data=await api(`/api/tasks/${state.audit.id}/log?raw=false`);byId('worker-panel').textContent=data.text||'No output yet.';}catch(error){notice(error.message,true);}}
@@ -130,7 +179,7 @@ function docView(container,title,doc,args=[],meta=[],docHtml=null){
 	}else{const content=document.createElement('pre');content.className='doc-content';content.textContent=doc||'No documentation available.';container.append(content);}
 }
 function memberList(container,entries,onSelect,filter='',withLibrary=false){container.replaceChildren();const query=filter.toLowerCase();for(const entry of entries.filter(entry=>(entry.name+' '+(entry.library||'')).toLowerCase().includes(query))){const button=document.createElement('button');button.type='button';button.className='entry';button.textContent=entry.name;if(withLibrary){const library=document.createElement('small');library.textContent=entry.library;button.append(library);}button.addEventListener('click',()=>{container.querySelectorAll('.entry').forEach(item=>item.classList.remove('active'));byId('library-overview').classList.remove('active');button.classList.add('active');onSelect(entry);});container.append(button);}if(!container.childElementCount){const empty=document.createElement('div');empty.className='empty-list';empty.textContent='No matching members.';container.append(empty);}}
-function updateLibrarySuggestions(){const python=byId('library-language').value==='python';const list=byId('library-suggestions');list.replaceChildren();const items=state.environment?(python?state.environment.python:state.environment.robot):[];for(const name of [...new Set(items.map(item=>item[0]))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}))){const option=document.createElement('option');option.value=name;list.append(option);}}
+function updateLibrarySuggestions(){const python=byId('library-language').value==='python';const list=byId('library-suggestions');list.replaceChildren();const items=state.environment?(python?state.environment.python:robotLibraries(state.environment)):[];for(const name of [...new Set(items.map(item=>item[0]))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}))){const option=document.createElement('option');option.value=name;list.append(option);}}
 function updateMemberLabels(){const python=byId('library-language').value==='python';byId('member-title').textContent=python?'Modules':'Keywords';byId('member-filter').placeholder=python?'Filter modules...':'Filter keywords...';byId('library-name').placeholder=python?'pandas, requests, os':'SeleniumLibrary, BuiltIn, Browser';updateLibrarySuggestions();}
 document.querySelectorAll('[data-clear]').forEach(button=>button.addEventListener('click',()=>{const input=byId(button.dataset.clear);input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();}));
 byId('library-language').addEventListener('change',()=>{byId('library-name').value='';updateMemberLabels();});
@@ -141,20 +190,25 @@ byId('member-filter').addEventListener('input',()=>{if(state.library)memberList(
 function renderSearch(data){state.search=data.entries;byId('search-count').textContent=data.total;byId('search-filter').value='';memberList(byId('search-members'),state.search,entry=>docView(byId('search-documentation'),entry.name,entry.doc,entry.args,[entry.library],entry.doc_html),'',true);if(data.entries.length)docView(byId('search-documentation'),data.entries[0].name,data.entries[0].doc,data.entries[0].args,[data.entries[0].library],data.entries[0].doc_html);else docView(byId('search-documentation'),'No matching keywords','');notice(data.truncated?'Showing the first 2,000 matches. Narrow your search.':data.total+' matching keywords.');}
 byId('search-form').addEventListener('submit',async event=>{event.preventDefault();const button=event.target.querySelector('button[type=submit]');const waitToken=Symbol('search-submit');setOperationWaiting(waitToken,true);busy(button,true);try{await startTask({kind:'search',pattern:byId('keyword-pattern').value.trim(),target:state.interpreter});}catch(error){busy(button,false);notice(error.message,true);}finally{setOperationWaiting(waitToken,false);}});
 byId('search-filter').addEventListener('input',()=>memberList(byId('search-members'),state.search,entry=>docView(byId('search-documentation'),entry.name,entry.doc,entry.args,[entry.library],entry.doc_html),byId('search-filter').value,true));
+function robotLibraries(data){
+	if(!data)return [];
+	const standard=data.standard_libraries||[];
+	return [...standard.map(name=>[name,null]),...data.robot.filter(([name])=>!standard.includes(name))];
+}
 function environmentEntries(data,query='',type='all'){
 	if(!data)return [];
 	const needle=query.trim().toLowerCase();
-	return [...data.robot.map(([name,count])=>({name,count,type:'robot'})),...data.python.map(([name,count])=>({name,count,type:'python'}))]
+	return [...robotLibraries(data).map(([name,count])=>({name,count,type:'robot'})),...data.python.map(([name,count])=>({name,count,type:'python'}))]
 		.filter(entry=>(type==='all'||entry.type===type)&&entry.name.toLowerCase().includes(needle))
 		.sort((left,right)=>left.name.localeCompare(right.name,undefined,{sensitivity:'base'}));
 }
 function renderEnvironmentRows(){
 	const entries=environmentEntries(state.environment,byId('environment-filter').value,byId('environment-type').value);
 	const body=byId('environment-rows');body.replaceChildren();
-	byId('environment-count').textContent=entries.length+' / '+(state.environment?state.environment.robot.length+state.environment.python.length:0);
+	byId('environment-count').textContent=entries.length+' / '+(state.environment?robotLibraries(state.environment).length+state.environment.python.length:0);
 	for(const entry of entries){
 		const row=body.insertRow();row.insertCell().textContent=entry.name;row.insertCell().textContent=entry.type==='robot'?'Robot Framework':'Python';
-		row.insertCell().textContent=entry.type==='robot'?entry.count:'—';row.insertCell().textContent=entry.type==='python'?entry.count:'—';
+		row.insertCell().textContent=entry.type==='robot'?(entry.count??'—'):'—';row.insertCell().textContent=entry.type==='python'?entry.count:'—';
 		const button=document.createElement('button');button.type='button';button.className='icon-button';button.title='Explore '+entry.name;button.setAttribute('aria-label',button.title);
 		const icon=document.createElement('i');icon.dataset.lucide='book-open';button.append(icon);
 		button.addEventListener('click',()=>{changePage('libraries');byId('library-language').value=entry.type;updateMemberLabels();byId('library-name').value=entry.name;byId('library-form').requestSubmit();});
@@ -229,14 +283,14 @@ async function showEnvironmentPackage(name){
 byId('close-environment-package').addEventListener('click',()=>byId('environment-package-dialog').close());
 function renderEnvironment(data){
 	state.environment=data;state.environmentUpdated=Date.now();
-	byId('environment-info').hidden=false;byId('environment-info').textContent=`Python ${data.python_version} | ${data.robot.length} Robot libraries | ${data.packages.length} packages | ${data.interpreter}`;
-	byId('connection-state').textContent='Python '+data.python_version+' | '+data.robot.length+' Robot libraries';
+	byId('environment-info').hidden=false;byId('environment-info').textContent=`Python ${data.python_version} | ${robotLibraries(data).length} Robot libraries | ${data.packages.length} packages | ${data.interpreter}`;
+	byId('connection-state').textContent='Python '+data.python_version+' | '+robotLibraries(data).length+' Robot libraries';
 	byId('environment-results').hidden=false;byId('environment-status').textContent='Last scan: '+new Date(state.environmentUpdated).toLocaleTimeString();
 	byId('environment-python').textContent=data.python_version;byId('environment-robot').textContent=data.robot_version||'—';byId('environment-interpreter').textContent=data.interpreter;
 	byId('environment-hostname').textContent=data.hostname||'—';
 	byId('environment-os').textContent=data.operating_system||'—';
 	const stats=byId('environment-stats');stats.replaceChildren();
-	for(const [label,value] of [['Robot libraries',data.robot.length],['Python modules',data.python.length],['Available keywords',data.robot.reduce((total,entry)=>total+entry[1],0)],['Installed packages',data.packages.length]]){const stat=document.createElement('div');stat.className='stat';const number=document.createElement('strong');number.textContent=value;const caption=document.createElement('span');caption.textContent=label;stat.append(number,caption);stats.append(stat);}
+	for(const [label,value] of [['Robot libraries',robotLibraries(data).length],['Python modules',data.python.length],['Available keywords',data.robot.reduce((total,entry)=>total+entry[1],0)],['Installed packages',data.packages.length]]){const stat=document.createElement('div');stat.className='stat';const number=document.createElement('strong');number.textContent=value;const caption=document.createElement('span');caption.textContent=label;stat.append(number,caption);stats.append(stat);}
 	updateLibrarySuggestions();
 	renderEnvironmentRows();renderEnvironmentPackages();if(state.page==='environment')notice('Environment scan completed.');
 }

@@ -185,6 +185,13 @@ class WebApplicationTests(unittest.TestCase):
         self.assertIn("frame-src data: blob: 'self'", report.headers["content-security-policy"])
         self.assertNotIn("'unsafe-eval'", report.headers["content-security-policy"])
         self.assertIn('"robot_preview_url": "/robot-preview"', report.text)
+        self.assertIn('id="repo-vscode" hidden', report.text)
+        diagnostics = Path(task["data"]["vscode_diagnostics"])
+        self.assertEqual(diagnostics, self.app.state.jobs.root / identity / "robocop.json")
+        imported = json.loads(diagnostics.read_text(encoding="utf-8"))
+        self.assertEqual(imported["project"], str(self.project.resolve()))
+        self.assertEqual(imported["status"], task["data"]["robocop_status"])
+        self.assertEqual(len(imported["findings"]), task["data"]["findings"])
         self.assertIn("Robot Framework", report.text)
         log = self.client.get(f"/artifacts/{identity}/robocop.log?download=true")
         self.assertEqual(log.status_code, 200)
@@ -319,6 +326,8 @@ class WebWorkerTests(unittest.TestCase):
             self.assertEqual(second["robot"], [("BuiltIn", 123)])
             self.assertEqual(second["python"], [("example_module", 17)])
             self.assertEqual(second["robot_version"], "7.0")
+            self.assertIn("Collections", second["standard_libraries"])
+            self.assertNotIn("Collections", [name for name, _ in second["robot"]])
             self.assertTrue((cache / "scan.json").is_file())
 
     def test_sbom_worker_writes_reports_and_security_summary(self):
@@ -402,6 +411,11 @@ class WebWorkerTests(unittest.TestCase):
         self.assertEqual(result["total"], 1)
         self.assertTrue(result["entries"][0]["doc"])
         self.assertTrue(result["entries"][0]["doc_html"])
+
+    def test_keyword_search_includes_standard_libraries_missing_from_the_package_scan(self):
+        with patch("rf_explorer.scanner.scan_modules", return_value={"robot": []}):
+            result = _search({"pattern": "^Append To List$"})
+        self.assertEqual([(item["name"], item["library"]) for item in result["entries"]], [("Append To List", "Collections")])
 
     def test_robot_documentation_renders_tables_and_preserves_xml(self):
         source = (

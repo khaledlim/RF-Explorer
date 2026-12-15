@@ -56,11 +56,56 @@ def environment_name(python: Path) -> str:
     return python.parent.name
 
 
-def select_library(bom: dict, library: str) -> dict:
+_PROVIDERS = r'''
+import json, sys
+from importlib import metadata
+wanted = sys.argv[1].casefold().replace("-", "_")
+found = set()
+for distribution in metadata.distributions():
+    name = distribution.metadata["Name"]
+    if not name:
+        continue
+    tops = {line.strip() for line in (distribution.read_text("top_level.txt") or "").splitlines() if line.strip()}
+    for packaged in distribution.files or ():
+        first = str(packaged).replace("\\", "/").split("/")[0]
+        if first and not first.endswith((".dist-info", ".egg-info", ".data")):
+            tops.add(first[:-3] if first.endswith(".py") else first)
+    if any(top.casefold().replace("-", "_") == wanted for top in tops):
+        found.add(name)
+print(json.dumps(sorted(found)))
+'''
+
+
+def library_providers(python: Path, name: str) -> list[str]:
+    """Distributions of ``python`` that ship the importable library ``name`` (for example SeleniumLibrary)."""
+    environment = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYTHON")}
+    process = run([str(python), "-E", "-c", _PROVIDERS, name], 120, env=environment)
+    try:
+        return json.loads(process.stdout.strip().splitlines()[-1]) if process.returncode == 0 else []
+    except (ValueError, IndexError):
+        return []
+
+
+def select_library(bom: dict, library: str, python: Path | None = None) -> dict:
     components = bom.get("components", [])
-    matches = [c for c in components if canonicalize_name(c["name"]) == canonicalize_name(library)]
+    wanted = canonicalize_name(library)
+    matches = [c for c in components if canonicalize_name(c["name"]) == wanted]
+    if not matches and python is not None:
+        # A library is usually named by what it imports, not by the package that installs it.
+        providers = {canonicalize_name(provider) for provider in library_providers(python, library)}
+        try:
+            from robot.libraries import STDLIBS
+            if library in STDLIBS or library.casefold() in {name.casefold() for name in STDLIBS}:
+                providers.add("robotframework")
+        except ImportError:
+            pass
+        matches = [c for c in components if canonicalize_name(c["name"]) in providers]
+        if len(matches) > 1:
+            raise ReportError(f"{library} is provided by several distributions: "
+                              + ", ".join(sorted(c["name"] for c in matches)))
     if len(matches) != 1:
-        raise ReportError(f"Installed distribution not found or ambiguous: {library}")
+        raise ReportError(f"Installed distribution not found or ambiguous: {library}. "
+                          "Use the package name, for example robotframework-seleniumlibrary.")
     component = matches[0]
     graph = {d["ref"]: d.get("dependsOn", []) for d in bom.get("dependencies", [])}
     by_ref = {c["bom-ref"]: c for c in components}
@@ -109,7 +154,7 @@ def collect(target: str | Path | None, library: str | None,
             print(process.stderr.strip(), file=sys.stderr)
         bom = json.loads(output.read_text(encoding="utf-8"))
     if library:
-        return select_library(bom, library)
+        return select_library(bom, library, python)
     if not bom.get("metadata", {}).get("component"):
         bom.setdefault("metadata", {})["component"] = {
             "bom-ref": "environment", "name": environment_name(python), "type": "application",

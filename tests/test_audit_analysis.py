@@ -139,6 +139,148 @@ class RobocopAnalysisTests(unittest.TestCase):
         self.assertIn("missing-robocop.toml", report["message"])
         self.assertIn("standard configuration discovery", report["message"])
 
+    def test_audit_cli_can_export_robocop_without_a_full_scan(self):
+        output = self.root / "robocop.json"
+        config = self.root / "custom.toml"
+        config.touch()
+        findings = [{"file": "suite.robot", "line": 2, "description": "Example warning"}]
+        lint = {"status": "complete", "message": "", "findings": findings}
+        args = build_parser().parse_args([
+            "--path", str(self.root), "--export-robocop", str(output), "--config", config.name,
+        ])
+
+        with patch.object(analysis, "collect_robocop", return_value=lint) as collect:
+            self.assertEqual(execute_audit(args), 0)
+
+        collect.assert_called_once_with(str(self.root), enabled=True, config=config.name)
+        self.assertEqual(json.loads(output.read_text(encoding="utf-8")), {
+            "format": "rf-explorer-robocop-v1", "project": str(self.root), "config": str(config),
+            **lint,
+        })
+
+    def test_graph_export_links_workspace_files_without_copying_source(self):
+        (self.root / "suite.robot").write_text(
+            "*** Settings ***\nResource    common.resource\nLibrary    Collections\n\n"
+            "*** Test Cases ***\nExample\n    [Tags]    smoke\n    Greet\n", encoding="utf-8",
+        )
+        (self.root / "common.resource").write_text(
+            "*** Variables ***\n${BASE}    value\n\n*** Keywords ***\nGreet\n    Log    source-only-message\n",
+            encoding="utf-8",
+        )
+        output = self.root / "graphs.json"
+        args = build_parser().parse_args([
+            "--path", str(self.root), "--export-graphs", str(output), "--no-executions",
+            "--variables",
+        ])
+
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(execute_audit(args), 0)
+
+        raw = output.read_text(encoding="utf-8")
+        result = json.loads(raw)
+        self.assertNotIn("source-only-message", raw)
+        architecture = result["architecture"]
+        self.assertTrue(any(edge["from"] == "f:suite.robot" and edge["to"] == "f:common.resource"
+                            for edge in architecture["edges"]))
+        self.assertTrue(any(node["kind"] == "library" and node["label"] == "Collections"
+                            for node in architecture["nodes"]))
+        graph = result["files"]["suite.robot"]
+        self.assertTrue(any(node["kind"] == "test" and node["label"] == "Example" and node["line"] == 6
+                            for node in graph["nodes"]))
+        self.assertTrue(any(node.get("path") == "common.resource" and node["label"] == "Greet" and node["line"] == 5
+                            for node in graph["nodes"]))
+
+        inventory = result["inventory"]
+        test = inventory["suites"][0]["tests"][0]
+        self.assertEqual((test["name"], test["line"], test["tags"]), ("Example", 6, ["smoke"]))
+        self.assertEqual(test["calls"], [{
+            "name": "Greet", "count": 1, "kind": "user", "path": "common.resource", "line": 5,
+        }])
+        self.assertEqual(inventory["keywords"][0]["calls"][0]["name"], "Log")
+        self.assertEqual(inventory["keywords"][0]["calls"][0]["site"], {"path": "common.resource", "line": 6, "column": 5})
+        self.assertEqual((inventory["variables"][0]["name"], inventory["variables"][0]["line"]), ("${BASE}", 2))
+        self.assertEqual(inventory["tags"][0]["name"], "smoke")
+        library = inventory["libraries"][0]
+        self.assertEqual(library["site"], {"path": "suite.robot", "line": 3, "column": 12})
+        self.assertTrue(library["external"] and library["path"].endswith("Collections.py") and library["line"] > 1)
+        self.assertIn(library["path"], result["external"])
+        self.assertTrue(all(os.path.isabs(path) for path in result["external"]))
+
+    def test_graph_export_lists_run_artifacts_and_results_for_the_inventory(self):
+        (self.root / "suite.robot").write_text("*** Test Cases ***\nExample\n    Log    hi\n", encoding="utf-8")
+        results = self.root / "results"
+        results.mkdir()
+        (results / "output.xml").write_text(
+            '<robot generated="2026-01-02T03:04:05.000000"><suite name="Suite">'
+            '<test name="A"><status status="PASS"/></test><test name="B"><status status="FAIL"/></test>'
+            "</suite></robot>", encoding="utf-8")
+        for name in ("log.html", "report.html"):
+            (results / name).write_text("<html></html>", encoding="utf-8")
+        output = self.root / "graphs.json"
+        args = build_parser().parse_args(["--path", str(self.root), "--export-graphs", str(output)])
+
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(execute_audit(args), 0)
+
+        inventory = json.loads(output.read_text(encoding="utf-8"))["inventory"]
+        executions = inventory["executions"]
+        self.assertEqual((executions["total"], executions["pass"], executions["fail"], executions["skip"], executions["runs"]),
+                         (2, 1, 1, 0, 1))
+        self.assertEqual(executions["last_run"], "2026-01-02T03:04:05.000000")
+        self.assertEqual([(item["path"], item["type"]) for item in executions["artifacts"]],
+                         [("results/log.html", "log"), ("results/output.xml", "output"), ("results/report.html", "report")])
+        self.assertEqual(inventory["summary"]["executions"], 2)
+
+    def test_installed_package_resources_are_recognized_as_libraries(self):
+        package_file = self.root / "site" / "Pkg-keywords" / "Common.resource"
+        package_file.parent.mkdir(parents=True)
+        package_file.write_text("*** Keywords ***\nShared\n    Log    x\n", encoding="utf-8")
+        (self.root / "project").mkdir()
+        (self.root / "project" / "a.robot").write_text(
+            "*** Settings ***\nResource    Pkg-keywords/Common.resource\nResource    nowhere/Missing.resource\n\n"
+            "*** Test Cases ***\nOne\n    Shared\n", encoding="utf-8")
+        (self.root / "project" / "b.resource").write_text(
+            "*** Settings ***\nResource    Pkg-keywords/Common.resource\n", encoding="utf-8")
+        output = self.root / "graphs.json"
+        args = build_parser().parse_args(["--path", str(self.root / "project"), "--export-graphs", str(output), "--no-executions"])
+
+        def installed(value):
+            return ("Pkg-Keywords", str(package_file)) if str(value).replace("\\", "/") == "Pkg-keywords/Common.resource" else None
+
+        with patch("rf_explorer.audit.exporters.html._installed_resource", installed), \
+                patch("rf_explorer.audit.exporters.graphs._installed_resource", installed), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(execute_audit(args), 0)
+
+        result = json.loads(output.read_text(encoding="utf-8"))
+        inventory = result["inventory"]
+        packaged = next(item for item in inventory["libraries"] if item["name"] == "Pkg-keywords/Common.resource")
+        self.assertEqual((packaged["package"], packaged["path"], packaged["external"], packaged["count"]),
+                         ("Pkg-Keywords", str(package_file), True, 2))
+        self.assertEqual(packaged["files"], ["a.robot", "b.resource"])
+        self.assertIn(str(package_file), result["external"])
+        self.assertEqual([item["name"] for item in inventory["resources"]], ["nowhere/Missing.resource"])
+        self.assertEqual(inventory["summary"]["libraries"], len(inventory["libraries"]))
+        node = next(item for item in result["architecture"]["nodes"] if item["label"] == "Pkg-keywords/Common.resource")
+        self.assertEqual((node["kind"], node["path"], node["package"]), ("library", str(package_file), "Pkg-Keywords"))
+
+    def test_audit_can_resolve_libraries_with_another_environment(self):
+        import venv
+        folder = self.root / "other-venv"
+        venv.create(folder, with_pip=False)
+        project = self.root / "project"
+        project.mkdir()
+        (project / "a.robot").write_text("*** Test Cases ***\nOne\n    Log    hi\n", encoding="utf-8")
+        output = self.root / "graphs.json"
+        from rf_explorer.audit.cli import run_cli
+        with redirect_stdout(io.StringIO()):
+            code = run_cli(["--path", str(project), "--export-graphs", str(output), "--no-executions", f"--target={folder}"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["inventory"]["suites"][0]["path"], "a.robot")
+        with redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(run_cli(["--path", str(project), "--export-graphs", str(output), f"--target={project}"]), 2)
+        self.assertIn("Choose a virtual environment", printed.getvalue())
+
     def test_audit_cli_accepts_config_and_alias(self):
         for option in ("--config", "--robocop-config"):
             with self.subTest(option=option):

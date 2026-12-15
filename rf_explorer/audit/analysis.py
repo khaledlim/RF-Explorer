@@ -1,5 +1,6 @@
 """Robocop integration and recommendation data for audit reports."""
 
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -21,28 +22,138 @@ def default_robocop_config_path():
     return config_root / "rf-explorer" / "robocop.toml"
 
 
+def write_robocop_report(path, project, lint, config=None):
+    root = Path(project).resolve()
+    config_path = (root / Path(config).expanduser()).resolve() if config else None
+    Path(path).write_text(json.dumps({
+        "format": "rf-explorer-robocop-v1",
+        "project": str(root),
+        "config": str(config_path) if config_path and config_path.is_file() else None,
+        "status": lint["status"],
+        "message": lint["message"],
+        "findings": lint["findings"],
+    }, ensure_ascii=False), encoding="utf-8")
+
+
+def project_robocop_config(project):
+    """The project's own Robocop configuration (robocop.toml or [tool.robocop] in pyproject.toml), if any."""
+    root = Path(project)
+    candidate = root / "robocop.toml"
+    if candidate.is_file():
+        return candidate
+    pyproject = root / "pyproject.toml"
+    try:
+        if pyproject.is_file() and "[tool.robocop" in pyproject.read_text(encoding="utf-8"):
+            return pyproject
+    except OSError:
+        pass
+    return None
+
+
+def robocop_config_info(project, create_global=False):
+    """Where Robocop's configuration lives for a project; optionally create the personal file from the template."""
+    global_path = default_robocop_config_path()
+    created = False
+    if create_global and not global_path.is_file():
+        from .cli import _bundled_robocop_config_path
+        template = _bundled_robocop_config_path()
+        if template is None:
+            raise ValueError("No bundled Robocop config template was found.")
+        global_path.parent.mkdir(parents=True, exist_ok=True)
+        global_path.write_bytes(template.read_bytes())
+        created = True
+    project_config = project_robocop_config(project)
+    return {
+        "global": str(global_path), "global_exists": global_path.is_file(), "created": created,
+        "project": str(project_config) if project_config else None,
+    }
+
+
+def _robocop_version():
+    for distribution in ("robotframework-robocop", "robocop"):
+        try:
+            return importlib.metadata.version(distribution)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    return None
+
+
+def _robocop_config(root, config):
+    """Explicit Robocop config file and a message when it is missing (standard discovery is used then)."""
+    if not config:
+        return None, ""
+    candidate = Path(config).expanduser()
+    if not candidate.is_absolute():
+        candidate = Path(root) / candidate
+    config_path = candidate.resolve()
+    if config_path.is_file():
+        return config_path, ""
+    return None, f"Robocop config file not found: {config_path}; using Robocop's standard configuration discovery."
+
+
+_ROBOT_SKIPPED_DIRECTORIES = {
+    ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".mypy_cache", ".pytest_cache",
+    ".idea", ".robocop_cache",
+}
+
+
+def _robot_file_hashes(root):
+    hashes = {}
+    for current, directories, names in os.walk(root):
+        directories[:] = [name for name in directories if name not in _ROBOT_SKIPPED_DIRECTORIES]
+        for name in names:
+            if name.lower().endswith((".robot", ".resource")):
+                full_path = os.path.join(current, name)
+                try:
+                    hashes[full_path] = hashlib.sha1(Path(full_path).read_bytes()).hexdigest()
+                except OSError:
+                    continue
+    return hashes
+
+
+def run_robocop_tool(path, action, config=None, timeout=300):
+    """Apply `robocop check --fix` (safe fixes only) or `robocop format` and list the files that changed."""
+    if action not in ("fix", "format"):
+        raise ValueError("Robocop action must be fix or format.")
+    root = os.path.abspath(path)
+    version = _robocop_version()
+    if version is None:
+        return {"status": "unavailable", "version": None, "changed": [], "message": "Robocop is not installed."}
+    config_path, message = _robocop_config(root, config)
+    command = [sys.executable, "-m", "robocop"]
+    command += ["check", root, "--root", root, "--fix", "--exit-zero", "--silent"] if action == "fix" else [
+        "format", root, "--line-ending", "auto"]  # keep each file's own line endings
+    if config_path:
+        command.extend(["--config", str(config_path)])
+    command.append("--no-cache")
+    before = _robot_file_hashes(root)
+    try:
+        process = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        reason = f"exceeded the {timeout}-second time limit" if isinstance(error, subprocess.TimeoutExpired) else "could not start"
+        return {"status": "error", "version": version, "changed": [], "message": f"Robocop {reason}."}
+    after = _robot_file_hashes(root)
+    changed = sorted(
+        os.path.relpath(file, root).replace(os.sep, "/")
+        for file in set(before) | set(after) if before.get(file) != after.get(file)
+    )
+    output = ((process.stdout or "") + (process.stderr or "")).strip()[-4000:]
+    if process.returncode and not changed:
+        return {"status": "error", "version": version, "changed": [], "output": output,
+                "message": output.splitlines()[-1] if output else f"Robocop exited with code {process.returncode}."}
+    return {"status": "complete", "version": version, "action": action, "changed": changed,
+            "output": output, "message": message}
+
+
 def collect_robocop(path, enabled=True, timeout=180, config=None, log_path=None):
     if not enabled:
         return {"status": "disabled", "version": None, "findings": [], "message": "Robocop analysis disabled."}
 
     root = os.path.abspath(os.path.dirname(path) if os.path.isfile(path) else path)
-    config_path = None
-    config_fallback_message = ""
-    if config:
-        candidate = Path(config).expanduser()
-        if not candidate.is_absolute():
-            candidate = Path(root) / candidate
-        config_path = candidate.resolve()
-        if not config_path.is_file():
-            config_fallback_message = f"Robocop config file not found: {config_path}; using Robocop's standard configuration discovery."
-            config_path = None
-    try:
-        version = importlib.metadata.version("robotframework-robocop")
-    except importlib.metadata.PackageNotFoundError:
-        try:
-            version = importlib.metadata.version("robocop")
-        except importlib.metadata.PackageNotFoundError:
-            return {"status": "unavailable", "version": None, "findings": [], "message": "Robocop is not installed."}
+    config_path, config_fallback_message = _robocop_config(root, config)
+    version = _robocop_version()
+    if version is None:
+        return {"status": "unavailable", "version": None, "findings": [], "message": "Robocop is not installed."}
 
     with tempfile.TemporaryDirectory(prefix="rf-explorer-robocop-") as temp_dir:
         output_path = Path(temp_dir) / "findings.json"
